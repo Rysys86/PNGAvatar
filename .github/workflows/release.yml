@@ -81,5 +81,5 @@ jobs:
           ls -la release-assets
           gh release create "$TAG" release-assets/* \
             --title "PNGAvatar $TAG" \
-            --generate-release-notes \
+            --generate-notes \
             --latest
