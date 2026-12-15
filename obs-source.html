@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PNGAvatar OBS Source</title>
+  <link rel="stylesheet" href="avatar.css">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; background: transparent; overflow: hidden; }
+
+    #avatar-wrap {
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+
+    #avatar-layers {
+      position: relative;
+      width: min(100vw, 100vh);
+      height: min(100vw, 100vh);
+    }
+
+    canvas#fallback {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Optional debug overlay: append #debug=1 to the URL */
+    #relay-debug {
+      position: fixed;
+      left: 4px;
+      bottom: 4px;
+      font: 10px monospace;
+      color: rgba(255,255,255,0.45);
+      display: none;
+    }
+    body.debug #relay-debug { display: block; }
+  </style>
+</head>
+<body>
+  <!-- Screen-reactive tint filter (keeps transparency intact) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <filter id="screen-tint" color-interpolation-filters="sRGB"
+            x="0%" y="0%" width="100%" height="100%">
+      <feFlood id="sf-flood" flood-color="#ffffff" flood-opacity="1" result="flood"/>
+      <feComposite in="flood" in2="SourceGraphic" operator="in" result="tint"/>
+      <feBlend in="SourceGraphic" in2="tint" mode="multiply" result="mixed"/>
+      <feComposite in="mixed" in2="SourceGraphic" operator="in"/>
+    </filter>
+  </svg>
+
+  <div id="avatar-wrap">
+    <div id="avatar-layers">
+      <canvas id="fallback" width="600" height="600"></canvas>
+      <img id="img-idle"    class="avatar-img active" src="" alt="" draggable="false">
+      <img id="img-talking" class="avatar-img"        src="" alt="" draggable="false">
+      <img id="img-blink"   class="avatar-img"        src="" alt="" draggable="false">
+      <!-- part layers injected here by parts.js -->
+    </div>
+  </div>
+  <div id="relay-debug">PNGAvatar: starting…</div>
+
+  <script src="parts.js"></script>
+  <script src="relay.js"></script>
+  <script src="screen-filter.js"></script>
+  <script>
+  (function () {
+    'use strict';
+
+    // ── URL params (standalone tuning) ────────────────────────────────────
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('debug') === '1') document.body.classList.add('debug');
+
+    // ── State ──────────────────────────────────────────────────────────────
+    const cfg = {
+      version: 2,
+      renderMode: params.get('mode') === 'parts' ? 'parts' : 'classic',
+      images: { idle: '', talking: '', blink: '' },
+      parts: [], states: [], bindings: [],
+      bounce: params.get('bounce') === '1',
+      sensitivity: Number(params.get('sensitivity') || 15),
+      blinkMin: 3, blinkMax: 7, blinkDuration: 150, silenceDebounce: 300,
+      filter: { enabled: true, strength: 70, darkAmt: 45, hueAmt: 60, smoothing: 350 }
+    };
+
+    let localBase     = 'idle';   // from this page's own mic (standalone mode)
+    let localBlink    = false;
+    let extState      = null;     // effective state relayed from the app
+    let extBase       = null;
+    let extBlink      = false;
+    let extAt         = 0;        // last relay message timestamp
+    let rmsVolume     = 0;
+    let blinkTimer    = null;
+    let silenceTimer  = null;
+    let micActive     = false;
+    let audioCtx = null, analyser = null, dataArray = null;
+
+    const EXT_FRESH_MS = 6000;    // app heartbeat keeps this fresh
+
+    // ── DOM ───────────────────────────────────────────────────────────────
+    const imgIdle    = document.getElementById('img-idle');
+    const imgTalking = document.getElementById('img-talking');
+    const imgBlink   = document.getElementById('img-blink');
+    const fallback   = document.getElementById('fallback');
+    const debugEl    = document.getElementById('relay-debug');
+    const layers     = document.getElementById('avatar-layers');
+    const renderer   = new window.PNGParts.Renderer(layers);
+
+    const extFresh = () => extAt && (Date.now() - extAt) < EXT_FRESH_MS;
+
+    // ── Rendering ─────────────────────────────────────────────────────────
+    function render() {
+      const fresh    = extFresh();
+      const state    = fresh && extState ? extState : localBase;
+      const base     = fresh && extBase ? extBase : localBase;
+      const blinking = fresh ? extBlink : localBlink;
+
+      if (cfg.renderMode === 'parts') {
+        renderer.updateState(state, blinking);
+        imgIdle.classList.remove('active');
+        imgTalking.classList.remove('active');
+        imgBlink.classList.remove('active');
+      } else {
+        renderer.updateState(state, blinking);
+        const classicState = (base === 'talking') ? 'talking' : 'idle';
+        imgIdle.classList.remove('active');
+        imgTalking.classList.remove('active');
+        imgBlink.classList.remove('active');
+        if (blinking && cfg.images.blink) imgBlink.classList.add('active');
+        else if (classicState === 'talking' && cfg.images.talking) imgTalking.classList.add('active');
+        else if (cfg.images.idle) imgIdle.classList.add('active');
+      }
+
+      const hasClassic = cfg.images.idle || cfg.images.talking || cfg.images.blink;
+      const hasParts = (cfg.parts || []).some(p => p.src || (p.variants && Object.keys(p.variants || {}).length));
+      const showFallback = cfg.renderMode === 'parts' ? !hasParts : !hasClassic;
+      fallback.style.display = showFallback ? 'block' : 'none';
+
+      const bouncing = cfg.bounce && state === 'talking' && !blinking;
+      renderer.setBounce(bouncing);
+
+      debugEl.textContent = 'PNGAvatar: ' + (fresh ? 'relayed' : 'standalone mic')
+        + ' · ' + state + (blinking ? ' (blink)' : '');
+    }
+
+    // ── Fallback canvas ───────────────────────────────────────────────────
+    (function startFallbackDraw() {
+      const ctx = fallback.getContext('2d');
+      function draw() {
+        if (fallback.style.display === 'none') { requestAnimationFrame(draw); return; }
+        const W = fallback.width, H = fallback.height;
+        ctx.clearRect(0, 0, W, H);
+
+        const talking  = (extFresh() && extBase ? extBase : localBase) === 'talking';
+        const blinking = extFresh() ? extBlink : localBlink;
+        const cx = W / 2, cy = H / 2, r = W * 0.37;
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fillStyle = talking ? '#7c5cfc' : '#5c5c8a';
+        ctx.fill();
+        ctx.strokeStyle = talking ? '#b09aff' : '#888899';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+
+        const eyeY = cy - r * 0.27, eyeRx = r * 0.4, eyeW = r * 0.13;
+        const eyeH = blinking ? 2 : r * 0.13;
+        ctx.beginPath(); ctx.ellipse(cx - eyeRx, eyeY, eyeW, eyeH, 0, 0, Math.PI * 2);
+        ctx.fillStyle = '#e8e8f0'; ctx.fill();
+        ctx.beginPath(); ctx.ellipse(cx + eyeRx, eyeY, eyeW, eyeH, 0, 0, Math.PI * 2);
+        ctx.fillStyle = '#e8e8f0'; ctx.fill();
+
+        if (!blinking) {
+          ctx.beginPath(); ctx.arc(cx - eyeRx, eyeY, r * 0.05, 0, Math.PI * 2);
+          ctx.fillStyle = '#1a1a1f'; ctx.fill();
+          ctx.beginPath(); ctx.arc(cx + eyeRx, eyeY, r * 0.05, 0, Math.PI * 2);
+          ctx.fillStyle = '#1a1a1f'; ctx.fill();
+        }
+
+        const mouthY = cy + r * 0.37;
+        if (talking) {
+          ctx.beginPath();
+          ctx.ellipse(cx, mouthY, r * 0.33, r * 0.18, 0, 0, Math.PI * 2);
+          ctx.fillStyle = '#1a1a1f'; ctx.fill();
+          ctx.strokeStyle = '#e8e8f0'; ctx.lineWidth = 3; ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.arc(cx, mouthY - r * 0.07, r * 0.33, 0.1 * Math.PI, 0.9 * Math.PI);
+          ctx.strokeStyle = '#e8e8f0'; ctx.lineWidth = 4; ctx.stroke();
+        }
+        requestAnimationFrame(draw);
+      }
+      requestAnimationFrame(draw);
+    })();
+
+    // ── Blink (standalone) ────────────────────────────────────────────────
+    function scheduleNextBlink() {
+      clearTimeout(blinkTimer);
+      const delay = (cfg.blinkMin * 1000) +
+        Math.random() * Math.max(1, (cfg.blinkMax - cfg.blinkMin) * 1000);
+      blinkTimer = setTimeout(doBlink, delay);
+    }
+
+    function doBlink() {
+      localBlink = true;
+      render();
+      setTimeout(function () {
+        localBlink = false;
+        render();
+        scheduleNextBlink();
+      }, cfg.blinkDuration);
+    }
+    scheduleNextBlink();
+
+    // ── Mic (standalone fallback) ─────────────────────────────────────────
+    function startMic() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+      navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+        .then(function (stream) {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+          analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 1024;
+          analyser.smoothingTimeConstant = 0.6;
+          dataArray = new Uint8Array(analyser.frequencyBinCount);
+          audioCtx.createMediaStreamSource(stream).connect(analyser);
+          micActive = true;
+          micLoop();
+        })
+        .catch(function (err) {
+          console.warn('PNGAvatar OBS: mic unavailable:', err.message);
+        });
+    }
+
+    function micLoop() {
+      if (!micActive) return;
+      analyser.getByteFrequencyData(dataArray);
+      let sum = 0;
+      for (let i = 0; i < dataArray.length; i++) {
+        const v = dataArray[i] / 255;
+        sum += v * v;
+      }
+      rmsVolume = Math.sqrt(sum / dataArray.length);
+      document.documentElement.style.setProperty('--talk-amp', Math.min(1, rmsVolume * 6).toFixed(3));
+
+      const isTalking = rmsVolume > (cfg.sensitivity / 200);
+      if (isTalking) {
+        if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
+        if (localBase !== 'talking') { localBase = 'talking'; render(); }
+      } else if (localBase === 'talking' && !silenceTimer) {
+        silenceTimer = setTimeout(function () {
+          silenceTimer = null;
+          localBase = 'idle';
+          render();
+        }, cfg.silenceDebounce);
+      }
+      requestAnimationFrame(micLoop);
+    }
+
+    // ── Relay (desktop app → OBS) ────────────────────────────────────────
+    function applyCfg(msg) {
+      if (msg.renderMode) cfg.renderMode = msg.renderMode;
+      if (msg.images) cfg.images = Object.assign({ idle: '', talking: '', blink: '' }, msg.images);
+      if (msg.filter) cfg.filter = Object.assign(cfg.filter, msg.filter);
+      if (typeof msg.bounce === 'boolean') cfg.bounce = msg.bounce;
+      if (msg.sensitivity != null) cfg.sensitivity = msg.sensitivity;
+      if (msg.blinkMin != null) cfg.blinkMin = msg.blinkMin;
+      if (msg.blinkMax != null) cfg.blinkMax = msg.blinkMax;
+      if (msg.blinkDuration != null) cfg.blinkDuration = msg.blinkDuration;
+      if (msg.silenceDebounce != null) cfg.silenceDebounce = msg.silenceDebounce;
+      if (Array.isArray(msg.parts)) cfg.parts = msg.parts;
+      if (Array.isArray(msg.states)) cfg.states = msg.states;
+
+      imgIdle.src = cfg.images.idle || '';
+      imgTalking.src = cfg.images.talking || '';
+      imgBlink.src = cfg.images.blink || '';
+      renderer.sync(cfg.parts);
+      render();
+    }
+
+    const relay = new window.PNGRelay.Relay();
+    relay.onMessage(function (msg) {
+      if (!msg || !msg.t) return;
+      extAt = Date.now();
+      if (msg.t === 'cfg') applyCfg(msg);
+      else if (msg.t === 'st') {
+        extState = msg.state;
+        extBase = msg.base;
+        extBlink = !!msg.blinking;
+        render();
+      } else if (msg.t === 'fx') {
+        window.PNGScreenFilter.applyFilterToDOM(msg);
+      }
+    });
+    relay.connect();
+
+    // Bootstrap from the relay server's HTTP endpoint (config from before
+    // this source loaded). Silently ignores failures (no server running).
+    window.PNGRelay.Relay.fetchState(function (data) {
+      if (!data) return;
+      if (data.cfg) applyCfg(data.cfg);
+      if (data.st) {
+        extState = data.st.state;
+        extBase = data.st.base;
+        extBlink = !!data.st.blinking;
+        extAt = Date.now();
+      }
+      if (data.fx) window.PNGScreenFilter.applyFilterToDOM(data.fx);
+      render();
+    });
+
+    // ── Start ─────────────────────────────────────────────────────────────
+    render();
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', startMic);
+    } else {
+      startMic();
+    }
+  })();
+  </script>
+</body>
+</html>

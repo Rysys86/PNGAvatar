@@ -1,0 +1,651 @@
+/**
+ * PNGAvatar — app.js
+ * v2 state machine: mic base state + input override + blink overlay,
+ * layered parts rendering, screen-reactive filter, OBS relay.
+ */
+
+(function () {
+  'use strict';
+
+  const STATE = { IDLE: 'idle', TALKING: 'talking' };
+
+  class AvatarApp {
+    constructor() {
+      // ── DOM refs ─────────────────────────────────────────────────────────
+      this.imgIdle    = document.getElementById('img-idle');
+      this.imgTalking = document.getElementById('img-talking');
+      this.imgBlink   = document.getElementById('img-blink');
+      this.fallback   = document.getElementById('avatar-canvas-fallback');
+      this.layers     = document.getElementById('avatar-layers');
+      this.vuCanvas   = document.getElementById('vu-meter');
+      this.stateLabel = document.getElementById('state-label');
+
+      this.sensitivitySlider    = document.getElementById('sensitivity-slider');
+      this.sensitivityVal       = document.getElementById('sensitivity-val');
+      this.blinkMinSlider       = document.getElementById('blink-min-slider');
+      this.blinkMinVal          = document.getElementById('blink-min-val');
+      this.blinkMaxSlider       = document.getElementById('blink-max-slider');
+      this.blinkMaxVal          = document.getElementById('blink-max-val');
+      this.blinkDurationSlider  = document.getElementById('blink-duration-slider');
+      this.blinkDurationVal     = document.getElementById('blink-duration-val');
+      this.bounceToggle         = document.getElementById('bounce-toggle');
+      this.silenceDebounceSlider= document.getElementById('silence-debounce-slider');
+      this.silenceDebounceVal   = document.getElementById('silence-debounce-val');
+      this.micStatusLabel       = document.getElementById('mic-status');
+      this.btnStartMic          = document.getElementById('btn-start-mic');
+
+      // ── Config (v2 schema, same object identity for the lifetime of app) ──
+      this.cfg = window.migrateConfig({});
+
+      // ── Runtime state ──────────────────────────────────────────────────────
+      this.base        = STATE.IDLE;   // mic-derived: idle | talking
+      this.override    = null;         // input-derived custom state id
+      this.isBlinking  = false;
+      this.blinkTimer  = null;
+      this.silenceTimer= null;
+      this.rmsVolume   = 0;
+      this.micActive   = false;
+
+      // Web Audio
+      this.audioCtx    = null;
+      this.analyser   = null;
+      this.dataArray   = null;
+      this.micStream   = null;
+
+      // ── Subsystems ─────────────────────────────────────────────────────────
+      this.partsRenderer = new window.PNGParts.Renderer(this.layers);
+      this.inputs = new window.PNGInputs.Inputs(this.cfg, id => {
+        this.override = id;
+        this._renderState();
+        this._broadcastState();
+      });
+      this.screenFilter = new window.PNGScreenFilter.ScreenFilter(this.cfg, (out, force) => {
+        window.PNGScreenFilter.applyFilterToDOM(out);
+        this._broadcastFilter(out, force);
+        this._updateFilterSwatch(out);
+      });
+      this.relay = new window.PNGRelay.Relay();
+      this.relay.connect();
+
+      this._cfgDirty = null;   // debounce timer for cfg broadcast
+
+      this._bindUI();
+      this._initEditors();
+      this._startFallbackDraw();
+      this._startVUDraw();
+      this._scheduleNextBlink();
+      this.inputs.start();
+      this._renderState();
+
+      // Heartbeat: keeps the OBS source's "relay is live" window fresh even
+      // while the state hasn't changed for a long time.
+      setInterval(() => this._broadcastState(), 2500);
+    }
+
+    // ── UI bindings ──────────────────────────────────────────────────────────
+    _bindUI() {
+      // Classic image uploads: idle / talking / blink
+      ['idle', 'talking', 'blink'].forEach(type => {
+        const btn   = document.getElementById(`btn-upload-${type}`);
+        const input = document.getElementById(`file-${type}`);
+        const clear = document.getElementById(`btn-clear-${type}`);
+        if (!btn) return;
+
+        btn.addEventListener('click', () => input.click());
+        input.addEventListener('change', e => {
+          const file = e.target.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = ev => {
+            this.cfg.images[type] = ev.target.result;
+            this._applyImage(type, ev.target.result);
+            this._contentChanged();
+          };
+          reader.readAsDataURL(file);
+          input.value = '';
+        });
+        clear.addEventListener('click', () => {
+          this.cfg.images[type] = '';
+          this._applyImage(type, '');
+          this._contentChanged();
+        });
+      });
+
+      // Mic / blink / animation sliders
+      this.sensitivitySlider.addEventListener('input', () => {
+        this.cfg.sensitivity = Number(this.sensitivitySlider.value);
+        this.sensitivityVal.textContent = this.cfg.sensitivity;
+        this._contentChanged();
+      });
+      this.blinkMinSlider.addEventListener('input', () => {
+        this.cfg.blinkMin = Number(this.blinkMinSlider.value);
+        this.blinkMinVal.textContent = this.cfg.blinkMin;
+        this._contentChanged();
+      });
+      this.blinkMaxSlider.addEventListener('input', () => {
+        this.cfg.blinkMax = Number(this.blinkMaxSlider.value);
+        this.blinkMaxVal.textContent = this.cfg.blinkMax;
+        this._contentChanged();
+      });
+      this.blinkDurationSlider.addEventListener('input', () => {
+        this.cfg.blinkDuration = Number(this.blinkDurationSlider.value);
+        this.blinkDurationVal.textContent = this.cfg.blinkDuration;
+        this._contentChanged();
+      });
+      this.bounceToggle.addEventListener('change', () => {
+        this.cfg.bounce = this.bounceToggle.checked;
+        this._contentChanged();
+      });
+      this.silenceDebounceSlider.addEventListener('input', () => {
+        this.cfg.silenceDebounce = Number(this.silenceDebounceSlider.value);
+        this.silenceDebounceVal.textContent = this.cfg.silenceDebounce;
+        this._contentChanged();
+      });
+
+      // Mic button
+      this.btnStartMic.addEventListener('click', () => this._startMic());
+
+      // Render mode (classic vs parts)
+      const modeSel = document.getElementById('render-mode');
+      if (modeSel) {
+        modeSel.value = this.cfg.renderMode;
+        modeSel.addEventListener('change', () => {
+          this.cfg.renderMode = modeSel.value;
+          this._applyRenderMode();
+          this._contentChanged();
+        });
+      }
+      document.addEventListener('pngavatar:mode', () => this._applyRenderMode());
+
+      // Tabs
+      document.querySelectorAll('[data-tab]').forEach(btn => {
+        btn.addEventListener('click', () => this._showTab(btn.dataset.tab));
+      });
+
+      // Screen filter controls
+      const fEnabled = document.getElementById('filter-enabled');
+      const fBtn     = document.getElementById('btn-filter');
+      const fStrength= document.getElementById('filter-strength');
+      const fDark    = document.getElementById('filter-dark');
+      const fHue     = document.getElementById('filter-hue');
+      const fSmooth  = document.getElementById('filter-smoothing');
+      const F = () => this.cfg.filter;
+
+      if (fEnabled) {
+        fEnabled.checked = F().enabled !== false;
+        fEnabled.addEventListener('change', () => {
+          F().enabled = fEnabled.checked;
+          if (!fEnabled.checked) {
+            this.screenFilter.stop('disabled');
+            window.PNGScreenFilter.applyFilterToDOM(null);
+          }
+          this._contentChanged();
+        });
+      }
+      const bindRange = (el, key, label) => {
+        if (!el) return;
+        el.value = F()[key];
+        const out = document.getElementById(label);
+        if (out) out.textContent = el.value;
+        el.addEventListener('input', () => {
+          F()[key] = Number(el.value);
+          if (out) out.textContent = el.value;
+          this._contentChanged();
+        });
+      };
+      bindRange(fStrength, 'strength', 'filter-strength-val');
+      bindRange(fDark, 'darkAmt', 'filter-dark-val');
+      bindRange(fHue, 'hueAmt', 'filter-hue-val');
+      bindRange(fSmooth, 'smoothing', 'filter-smoothing-val');
+
+      if (fBtn) {
+        fBtn.addEventListener('click', async () => {
+          if (this.screenFilter.running) {
+            this.screenFilter.stop('stopped by user');
+            fBtn.textContent = '▶ Start screen capture';
+          } else {
+            await this.screenFilter.start();
+            fBtn.textContent = this.screenFilter.running ? '■ Stop screen capture' : '▶ Start screen capture';
+          }
+        });
+      }
+
+      // Config buttons
+      document.getElementById('btn-save-config').addEventListener('click', () => {
+        window.saveConfig && window.saveConfig(this.cfg);
+      });
+      document.getElementById('btn-load-config').addEventListener('click', () => {
+        document.getElementById('file-config').click();
+      });
+      document.getElementById('file-config').addEventListener('change', e => {
+        const file = e.target.files[0];
+        if (!file) return;
+        window.loadConfig && window.loadConfig(file, cfg => this.applyConfig(cfg));
+        e.target.value = '';
+      });
+
+      // OBS source button
+      const obsBtn = document.getElementById('btn-obs-source');
+      if (obsBtn) obsBtn.addEventListener('click', () => {
+        const isElectron = window.pngavatar && window.pngavatar.isElectron;
+        const url = isElectron
+          ? 'http://127.0.0.1:8787/obs-source.html'
+          : new URL('obs-source.html', window.location.href).href;
+        window.open(url, '_blank');
+      });
+    }
+
+    _initEditors() {
+      window.PNGParts.initEditors(this.cfg, () => this._contentChanged());
+      window.PNGInputs.initEditor(this.cfg, this.inputs, () => this._contentChanged());
+    }
+
+    _showTab(name) {
+      document.querySelectorAll('[data-tab]').forEach(b =>
+        b.classList.toggle('active', b.dataset.tab === name));
+      document.querySelectorAll('[data-panel]').forEach(p =>
+        p.classList.toggle('active', p.dataset.panel === name));
+    }
+
+    _applyRenderMode() {
+      const mode = this.cfg.renderMode;
+      const modeSel = document.getElementById('render-mode');
+      if (modeSel) modeSel.value = mode;
+      const classic = document.getElementById('classic-images');
+      if (classic) classic.style.display = mode === 'classic' ? '' : 'none';
+      const partsHint = document.getElementById('parts-hint');
+      if (partsHint) partsHint.style.display = mode === 'parts' ? '' : 'none';
+
+      if (mode === 'parts') this.partsRenderer.sync(this.cfg.parts);
+      this._updateFallbackVisibility();
+      this._renderState();
+    }
+
+    // ── Content changed (parts/states/bindings/images) ───────────────────────
+    _contentChanged() {
+      window.autoSaveConfig && window.autoSaveConfig(this.cfg);
+      this.partsRenderer.sync(this.cfg.parts);
+      this._renderState();
+      this._broadcastConfig();
+    }
+
+    // ── Images ───────────────────────────────────────────────────────────────
+    _applyImage(type, dataURL) {
+      const imgEl   = document.getElementById(`img-${type}`);
+      const preview = document.getElementById(`preview-${type}`);
+      if (imgEl) imgEl.src = dataURL || '';
+      if (preview) preview.src = dataURL || '';
+      this._updateFallbackVisibility();
+      this._renderState();
+    }
+
+    _updateFallbackVisibility() {
+      const hasClassic = !!(this.cfg.images.idle || this.cfg.images.talking || this.cfg.images.blink);
+      const hasParts = (this.cfg.parts || []).some(p =>
+        p.src || (p.variants && Object.keys(p.variants || {}).length));
+      const visible = this.cfg.renderMode === 'parts' ? !hasParts : !hasClassic;
+      this.fallback.style.display = visible ? 'block' : 'none';
+    }
+
+    // ── State machine (v2) ───────────────────────────────────────────────────
+    effectiveState() { return this.override || this.base; }
+
+    _setBase(newBase) {
+      if (this.base === newBase) return;
+      this.base = newBase;
+      this._renderState();
+      this._broadcastState();
+    }
+
+    _renderState() {
+      const effective = this.effectiveState();
+      const blinking = this.isBlinking;
+
+      // Classic image layers
+      let classicState = effective;
+      if (classicState !== 'idle' && classicState !== 'talking') classicState = this.base;
+      [this.imgIdle, this.imgTalking, this.imgBlink].forEach(el => el && el.classList.remove('active'));
+      if (this.cfg.renderMode !== 'parts') {
+        if (blinking && this.cfg.images.blink) this.imgBlink.classList.add('active');
+        else if (classicState === STATE.TALKING && this.cfg.images.talking) this.imgTalking.classList.add('active');
+        else if (this.cfg.images.idle) this.imgIdle.classList.add('active');
+      }
+
+      // Layered parts
+      this.partsRenderer.updateState(effective, blinking);
+
+      // Label + color
+      let label, color = '';
+      if (blinking) label = 'Blinking';
+      else {
+        label = effective.charAt(0).toUpperCase() + effective.slice(1);
+        const st = (this.cfg.states || []).find(s => s.id === effective);
+        if (st) color = st.color;
+      }
+      this.stateLabel.textContent = label;
+      this.stateLabel.style.color = color || '';
+      this.stateLabel.className = '';
+      if (blinking) this.stateLabel.classList.add('blinking');
+      else if (effective === STATE.TALKING) this.stateLabel.classList.add('talking');
+
+      // Bounce
+      const bounce = this.cfg.bounce && effective === STATE.TALKING && !blinking;
+      this.partsRenderer.setBounce(bounce);
+
+      this._updateFallbackVisibility();
+    }
+
+    // ── Mic / audio ───────────────────────────────────────────────────────────
+    async _startMic() {
+      if (this.micActive) return;
+      try {
+        this.micStatusLabel.textContent = 'Requesting…';
+        this.micStatusLabel.className = 'mic-status-label';
+
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        this.micStream = stream;
+
+        this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        this.analyser = this.audioCtx.createAnalyser();
+        this.analyser.fftSize = 1024;
+        this.analyser.smoothingTimeConstant = 0.6;
+        this.dataArray = new Uint8Array(this.analyser.frequencyBinCount);
+
+        const source = this.audioCtx.createMediaStreamSource(stream);
+        source.connect(this.analyser);
+
+        this.micActive = true;
+        this.micStatusLabel.textContent = 'Active';
+        this.micStatusLabel.className = 'mic-status-label active';
+        this.btnStartMic.textContent = 'Mic On';
+        this.btnStartMic.disabled = true;
+
+        this._micLoop();
+      } catch (err) {
+        this.micStatusLabel.textContent = 'Error: ' + err.message;
+        this.micStatusLabel.className = 'mic-status-label error';
+      }
+    }
+
+    _micLoop() {
+      if (!this.micActive) return;
+      this.analyser.getByteFrequencyData(this.dataArray);
+
+      let sum = 0;
+      for (let i = 0; i < this.dataArray.length; i++) {
+        const v = this.dataArray[i] / 255;
+        sum += v * v;
+      }
+      this.rmsVolume = Math.sqrt(sum / this.dataArray.length);
+
+      // Drive per-part animation intensity
+      const amp = Math.min(1, this.rmsVolume * 6);
+      document.documentElement.style.setProperty('--talk-amp', amp.toFixed(3));
+
+      const threshold = this.cfg.sensitivity / 200;
+      const isTalking = this.rmsVolume > threshold;
+
+      if (isTalking) {
+        if (this.silenceTimer) { clearTimeout(this.silenceTimer); this.silenceTimer = null; }
+        this._setBase(STATE.TALKING);
+      } else if (this.base === STATE.TALKING && !this.silenceTimer) {
+        this.silenceTimer = setTimeout(() => {
+          this.silenceTimer = null;
+          this._setBase(STATE.IDLE);
+        }, this.cfg.silenceDebounce);
+      }
+
+      requestAnimationFrame(() => this._micLoop());
+    }
+
+    // ── Blink ────────────────────────────────────────────────────────────────
+    _scheduleNextBlink() {
+      clearTimeout(this.blinkTimer);
+      const minMs = this.cfg.blinkMin * 1000;
+      const maxMs = this.cfg.blinkMax * 1000;
+      const delay = minMs + Math.random() * Math.max(1, maxMs - minMs);
+      this.blinkTimer = setTimeout(() => this._doBlink(), delay);
+    }
+
+    _doBlink() {
+      this.isBlinking = true;
+      this._renderState();
+      this._broadcastState();
+
+      setTimeout(() => {
+        this.isBlinking = false;
+        this._renderState();
+        this._broadcastState();
+        this._scheduleNextBlink();
+      }, this.cfg.blinkDuration);
+    }
+
+    // ── VU meter ──────────────────────────────────────────────────────────────
+    _startVUDraw() {
+      const canvas = this.vuCanvas;
+      const ctx = canvas.getContext('2d');
+      const W = canvas.width, H = canvas.height;
+
+      const draw = () => {
+        ctx.clearRect(0, 0, W, H);
+        const vol = Math.min(1, this.rmsVolume * 6);
+        const fillW = vol * W;
+        const talking = this.base === STATE.TALKING;
+
+        ctx.fillStyle = '#1e1f28';
+        ctx.fillRect(0, 0, W, H);
+
+        const grad = ctx.createLinearGradient(0, 0, W, 0);
+        grad.addColorStop(0, '#4ecb7f');
+        grad.addColorStop(0.6, talking ? '#f0a844' : '#4ecb7f');
+        grad.addColorStop(1, talking ? '#e05252' : '#4ecb7f');
+        ctx.fillStyle = grad;
+        ctx.fillRect(2, 2, Math.max(0, fillW - 4), H - 4);
+
+        const threshold = this.cfg.sensitivity / 200;
+        const markerX = (threshold * 6) * W;
+        ctx.strokeStyle = '#ffffff44';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(Math.min(markerX, W - 2), 0);
+        ctx.lineTo(Math.min(markerX, W - 2), H);
+        ctx.stroke();
+
+        requestAnimationFrame(draw);
+      };
+      requestAnimationFrame(draw);
+    }
+
+    // ── Fallback canvas ──────────────────────────────────────────────────────
+    _startFallbackDraw() {
+      const canvas = this.fallback;
+      const ctx = canvas.getContext('2d');
+      const W = canvas.width, H = canvas.height;
+
+      const draw = () => {
+        if (this.fallback.style.display === 'none') {
+          requestAnimationFrame(draw);
+          return;
+        }
+        ctx.clearRect(0, 0, W, H);
+
+        const talking  = this.base === STATE.TALKING;
+        const blinking = this.isBlinking;
+        const cx = W / 2, cy = H / 2, r = 150;
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fillStyle = talking ? '#7c5cfc' : '#5c5c8a';
+        ctx.fill();
+        ctx.strokeStyle = talking ? '#b09aff' : '#888899';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+
+        const eyeY = cy - 40, eyeRx = 60, eyeW = 20, eyeH = blinking ? 3 : 20;
+        ctx.beginPath(); ctx.ellipse(cx - eyeRx, eyeY, eyeW, eyeH, 0, 0, Math.PI * 2);
+        ctx.fillStyle = '#e8e8f0'; ctx.fill();
+        ctx.beginPath(); ctx.ellipse(cx + eyeRx, eyeY, eyeW, eyeH, 0, 0, Math.PI * 2);
+        ctx.fillStyle = '#e8e8f0'; ctx.fill();
+
+        if (!blinking) {
+          ctx.beginPath(); ctx.arc(cx - eyeRx, eyeY, 8, 0, Math.PI * 2);
+          ctx.fillStyle = '#1a1a1f'; ctx.fill();
+          ctx.beginPath(); ctx.arc(cx + eyeRx, eyeY, 8, 0, Math.PI * 2);
+          ctx.fillStyle = '#1a1a1f'; ctx.fill();
+        }
+
+        const mouthY = cy + 55;
+        if (talking) {
+          ctx.beginPath(); ctx.ellipse(cx, mouthY, 50, 28, 0, 0, Math.PI * 2);
+          ctx.fillStyle = '#1a1a1f'; ctx.fill();
+          ctx.strokeStyle = '#e8e8f0'; ctx.lineWidth = 3; ctx.stroke();
+        } else {
+          ctx.beginPath(); ctx.arc(cx, mouthY - 10, 50, 0.1 * Math.PI, 0.9 * Math.PI);
+          ctx.strokeStyle = '#e8e8f0'; ctx.lineWidth = 4; ctx.stroke();
+        }
+
+        requestAnimationFrame(draw);
+      };
+      requestAnimationFrame(draw);
+    }
+
+    // ── Filter preview swatch ────────────────────────────────────────────────
+    _updateFilterSwatch(out) {
+      const sw = document.getElementById('filter-swatch');
+      if (!sw) return;
+      if (!out || !out.enabled) {
+        sw.style.background = 'transparent';
+        sw.title = 'Filter off';
+        return;
+      }
+      const a = Math.round((1 - out.bright) * 100);
+      sw.style.background = `linear-gradient(135deg, ${out.color}, rgba(0,0,0,${(a / 100).toFixed(2)}))`;
+      sw.title = `tint ${out.color} · brightness ${out.bright.toFixed(2)} · luma ${(out.luma || 0).toFixed(2)}`;
+    }
+
+    // ── Relay ────────────────────────────────────────────────────────────────
+    _configPayload() {
+      return {
+        t: 'cfg',
+        renderMode: this.cfg.renderMode,
+        images: this.cfg.images,
+        parts: this.cfg.parts,
+        states: this.cfg.states,
+        bounce: this.cfg.bounce,
+        sensitivity: this.cfg.sensitivity,
+        blinkMin: this.cfg.blinkMin,
+        blinkMax: this.cfg.blinkMax,
+        blinkDuration: this.cfg.blinkDuration,
+        silenceDebounce: this.cfg.silenceDebounce,
+        filter: this.cfg.filter
+      };
+    }
+
+    _broadcastConfig() {
+      clearTimeout(this._cfgDirty);
+      this._cfgDirty = setTimeout(() => {
+        if (this.relay) this.relay.send(this._configPayload());
+      }, 350);
+    }
+
+    _broadcastState() {
+      if (!this.relay) return;
+      this.relay.send({
+        t: 'st',
+        state: this.effectiveState(),
+        base: this.base,
+        override: this.override,
+        blinking: this.isBlinking
+      });
+    }
+
+    _broadcastFilter(out, force) {
+      if (!this.relay) return;
+      const now = performance.now();
+      if (!force && this._lastFx && now - this._lastFx < 250) return;
+      this._lastFx = now;
+      this.relay.send({
+        t: 'fx',
+        enabled: out.enabled,
+        color: out.color,
+        bright: out.bright,
+        sat: out.sat
+      });
+    }
+
+    // ── Config apply ────────────────────────────────────────────────────────
+    applyConfig(cfg) {
+      if (!cfg) return;
+      const migrated = window.migrateConfig(cfg);
+
+      // Mutate in place — editors/inputs hold a reference to this object
+      Object.keys(this.cfg).forEach(k => delete this.cfg[k]);
+      Object.assign(this.cfg, migrated);
+
+      // Sliders
+      this.sensitivitySlider.value = this.cfg.sensitivity;
+      this.sensitivityVal.textContent = this.cfg.sensitivity;
+      this.blinkMinSlider.value = this.cfg.blinkMin;
+      this.blinkMinVal.textContent = this.cfg.blinkMin;
+      this.blinkMaxSlider.value = this.cfg.blinkMax;
+      this.blinkMaxVal.textContent = this.cfg.blinkMax;
+      this.blinkDurationSlider.value = this.cfg.blinkDuration;
+      this.blinkDurationVal.textContent = this.cfg.blinkDuration;
+      this.bounceToggle.checked = this.cfg.bounce;
+      this.silenceDebounceSlider.value = this.cfg.silenceDebounce;
+      this.silenceDebounceVal.textContent = this.cfg.silenceDebounce;
+
+      // Filter controls
+      const F = this.cfg.filter;
+      const set = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
+      const setChk = (id, val) => { const el = document.getElementById(id); if (el) el.checked = val; };
+      setChk('filter-enabled', F.enabled);
+      set('filter-strength', F.strength);
+      set('filter-dark', F.darkAmt);
+      set('filter-hue', F.hueAmt);
+      set('filter-smoothing', F.smoothing);
+      [['filter-strength-val', F.strength], ['filter-dark-val', F.darkAmt],
+       ['filter-hue-val', F.hueAmt], ['filter-smoothing-val', F.smoothing]
+      ].forEach(([id, v]) => { const el = document.getElementById(id); if (el) el.textContent = v; });
+
+      // Classic images
+      ['idle', 'talking', 'blink'].forEach(type => {
+        const imgEl = document.getElementById(`img-${type}`);
+        const preview = document.getElementById(`preview-${type}`);
+        const src = (this.cfg.images && this.cfg.images[type]) || '';
+        if (imgEl) imgEl.src = src;
+        if (preview) preview.src = src;
+      });
+
+      // Modules
+      this._applyRenderMode();
+      if (window.PNGPartsEditors) window.PNGPartsEditors.renderAll();
+      if (window.PNGInputs && window.PNGInputs.render) window.PNGInputs.render();
+      if (window.PNGInputs && window.PNGInputs.refreshGlobalKeys) window.PNGInputs.refreshGlobalKeys();
+
+      this.partsRenderer.sync(this.cfg.parts);
+      this._renderState();
+      this._scheduleNextBlink();
+      this._broadcastConfig();
+      this._broadcastState();
+    }
+  }
+
+  // ── Entry point ───────────────────────────────────────────────────────────
+  document.addEventListener('DOMContentLoaded', () => {
+    const app = new AvatarApp();
+    window.avatarApp = app;
+
+    window._cfgSave = () => app._contentChanged();
+
+    // Auto-load persisted config (IndexedDB, falls back to localStorage v1)
+    if (window.autoLoadConfig) {
+      window.autoLoadConfig().then(cfg => {
+        if (cfg) app.applyConfig(cfg);
+        app._applyRenderMode();
+      }).catch(() => app._applyRenderMode());
+    } else {
+      app._applyRenderMode();
+    }
+  });
+})();

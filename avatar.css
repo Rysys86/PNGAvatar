@@ -1,0 +1,179 @@
+/**
+ * PNGAvatar — avatar.css
+ * Shared avatar rendering styles: layer stack, classic image layers,
+ * per-part animation presets, and the screen-reactive filter variable.
+ * Loaded by BOTH index.html and obs-source.html.
+ */
+
+:root {
+  --talk-amp: 0;          /* 0..1, driven by mic RMS */
+  --avatar-filter: none;  /* screen-reactive filter, driven by screen-filter.js */
+}
+
+/* ── Layer container ─────────────────────────────────────────────────────── */
+#avatar-layers {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  isolation: isolate;
+  filter: var(--avatar-filter);
+}
+
+/* ── Classic (single image per state) layers ─────────────────────────────── */
+.avatar-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0;
+  transition: opacity 0.08s ease;
+  pointer-events: none;
+}
+
+.avatar-img.active { opacity: 1; }
+
+/* ── Whole-avatar bounce (talking) ──────────────────────────────────────── */
+@keyframes bounce {
+  0%, 100% { transform: translateY(0); }
+  25%      { transform: translateY(-6px); }
+  75%      { transform: translateY(-3px); }
+}
+
+#avatar-layers.bouncing { animation: bounce 0.35s ease infinite; }
+
+/* ── Part layers ─────────────────────────────────────────────────────────── */
+.part {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.part.is-hidden { display: none; }
+
+/* Static placement: offsets + scale + flip (set inline by the renderer) */
+.part-inner {
+  position: absolute;
+  inset: 0;
+}
+
+/* Animated wrapper: CSS animation only (set via data-anim + inline vars) */
+.part-anim {
+  position: absolute;
+  inset: 0;
+  --amp: 4;
+  --speed: 3s;
+  will-change: transform;
+}
+
+.part-anim > img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+}
+
+/* ── Animation presets ─────────────────────────────────────────────────────────
+ * amp     = intensity   (unitless number, preset-specific meaning)
+ * speed   = duration    (any CSS time)
+ * --talk-amp boosts intensity while talking (inherited from :root)
+ */
+.part-anim[data-anim="none"] { animation: none; }
+
+.part-anim[data-anim="sway"] {
+  animation: pa-sway var(--speed) ease-in-out infinite alternate;
+}
+@keyframes pa-sway {
+  from { transform: rotate(calc(var(--amp) * -1deg * (1 + var(--talk-amp)))); }
+  to   { transform: rotate(calc(var(--amp) * 1deg * (1 + var(--talk-amp)))); }
+}
+
+.part-anim[data-anim="bob"] {
+  animation: pa-bob var(--speed) ease-in-out infinite alternate;
+}
+@keyframes pa-bob {
+  from { transform: translateY(calc(var(--amp) * -1px * (1 + var(--talk-amp)))); }
+  to   { transform: translateY(calc(var(--amp) * 1px * (1 + var(--talk-amp)))); }
+}
+
+.part-anim[data-anim="wiggle"] {
+  animation: pa-wiggle var(--speed) ease-in-out infinite;
+}
+@keyframes pa-wiggle {
+  0%, 100% { transform: rotate(calc(var(--amp) * -1.6deg * (1 + var(--talk-amp)))); }
+  50%      { transform: rotate(calc(var(--amp) * 1.6deg * (1 + var(--talk-amp)))); }
+}
+
+.part-anim[data-anim="float"] {
+  animation: pa-float var(--speed) ease-in-out infinite alternate;
+}
+@keyframes pa-float {
+  from { transform: translateY(calc(var(--amp) * -0.6px * (1 + var(--talk-amp) * 0.5))); }
+  to   { transform: translateY(calc(var(--amp) * 0.6px * (1 + var(--talk-amp) * 0.5))); }
+}
+
+.part-anim[data-anim="pulse"] {
+  animation: pa-pulse var(--speed) ease-in-out infinite alternate;
+}
+@keyframes pa-pulse {
+  from { transform: scale(1); }
+  to   { transform: scale(calc(1 + var(--amp) / 100 * (1 + var(--talk-amp)))); }
+}
+
+.part-anim[data-anim="breathe"] {
+  animation: pa-breathe var(--speed) ease-in-out infinite alternate;
+}
+@keyframes pa-breathe {
+  from { transform: scale(1) translateY(0); }
+  to   { transform: scale(calc(1 + var(--amp) / 200 * (1 + var(--talk-amp))))
+                    translateY(calc(var(--amp) * -0.3px * (1 + var(--talk-amp)))); }
+}
+
+.part-anim[data-anim="jitter"] {
+  animation: pa-jitter var(--speed) linear infinite;
+}
+@keyframes pa-jitter {
+  0%   { transform: translate(calc(var(--amp) * -0.4px * (1 + var(--talk-amp))), calc(var(--amp) * -0.2px)); }
+  25%  { transform: translate(calc(var(--amp) * 0.5px * (1 + var(--talk-amp))), calc(var(--amp) * 0.2px)); }
+  50%  { transform: translate(calc(var(--amp) * -0.3px), calc(var(--amp) * 0.4px * (1 + var(--talk-amp)))); }
+  75%  { transform: translate(calc(var(--amp) * 0.4px), calc(var(--amp) * -0.3px)); }
+  100% { transform: translate(0, 0); }
+}
+
+.part-anim[data-anim="pendulum"] {
+  transform-origin: 50% 0%;
+  animation: pa-pendulum var(--speed) ease-in-out infinite alternate;
+}
+@keyframes pa-pendulum {
+  from { transform: rotate(calc(var(--amp) * -1.4deg * (1 + var(--talk-amp)))); }
+  to   { transform: rotate(calc(var(--amp) * 1.4deg * (1 + var(--talk-amp)))); }
+}
+
+.part-anim[data-anim="wave"] {
+  animation: pa-wave var(--speed) ease-in-out infinite alternate;
+}
+@keyframes pa-wave {
+  from { transform: translateX(calc(var(--amp) * -0.5px * (1 + var(--talk-amp))))
+                    rotate(calc(var(--amp) * -0.5deg)); }
+  to   { transform: translateX(calc(var(--amp) * 0.5px * (1 + var(--talk-amp))))
+                    rotate(calc(var(--amp) * 0.5deg)); }
+}
+
+.part-anim[data-anim="spin"] {
+  animation: pa-spin var(--speed) linear infinite;
+}
+@keyframes pa-spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+.part-anim[data-anim="nod"] {
+  animation: pa-nod var(--speed) ease-in-out infinite alternate;
+}
+@keyframes pa-nod {
+  from { transform: rotate(calc(var(--amp) * -0.8deg * (1 + var(--talk-amp))))
+                    translateY(0); }
+  to   { transform: rotate(calc(var(--amp) * 0.8deg * (1 + var(--talk-amp))))
+                    translateY(calc(var(--amp) * 0.3px * (1 + var(--talk-amp)))); }
+}

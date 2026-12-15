@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PNGAvatar v1.0.0</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="avatar.css">
+</head>
+<body>
+  <!-- Screen-reactive tint filter (transparent-friendly, OBS safe) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <filter id="screen-tint" color-interpolation-filters="sRGB"
+            x="0%" y="0%" width="100%" height="100%">
+      <feFlood id="sf-flood" flood-color="#ffffff" flood-opacity="1" result="flood"/>
+      <feComposite in="flood" in2="SourceGraphic" operator="in" result="tint"/>
+      <feBlend in="SourceGraphic" in2="tint" mode="multiply" result="mixed"/>
+      <feComposite in="mixed" in2="SourceGraphic" operator="in"/>
+    </filter>
+  </svg>
+
+  <div id="app">
+    <header id="topbar">
+      <span id="app-title">PNGAvatar</span>
+      <span id="app-version">v1.0.0</span>
+      <div id="status-bar">
+        State: <span id="state-label">Idle</span>
+        <span id="relay-status" class="relay-status">relay: …</span>
+      </div>
+    </header>
+
+    <main id="main-layout">
+      <!-- Left: Avatar Display -->
+      <section id="avatar-panel">
+        <div id="avatar-container">
+          <div id="avatar-layers">
+            <canvas id="avatar-canvas-fallback" width="400" height="400"></canvas>
+            <img id="img-idle"    class="avatar-img active" src="" alt="" draggable="false">
+            <img id="img-talking" class="avatar-img"        src="" alt="" draggable="false">
+            <img id="img-blink"   class="avatar-img"        src="" alt="" draggable="false">
+            <!-- part layers are injected here by parts.js -->
+          </div>
+        </div>
+        <canvas id="vu-meter" width="300" height="20"></canvas>
+      </section>
+
+      <!-- Right: Settings -->
+      <aside id="settings-panel">
+        <nav id="tabs">
+          <button data-tab="avatar"  class="active">Avatar</button>
+          <button data-tab="parts">Parts</button>
+          <button data-tab="states">States</button>
+          <button data-tab="inputs">Inputs</button>
+          <button data-tab="filter">Filter</button>
+        </nav>
+
+        <!-- ── Avatar tab ─────────────────────────────────────────────── -->
+        <div data-panel="avatar" class="tab-panel active">
+          <section class="settings-section">
+            <h3>Rendering mode</h3>
+            <div class="setting-row">
+              <label for="render-mode">Mode</label>
+              <select id="render-mode">
+                <option value="classic">Classic (3 images)</option>
+                <option value="parts">Layered parts</option>
+              </select>
+            </div>
+            <div class="obs-hint" id="parts-hint" style="display:none">
+              Rendering layered parts — manage them in the <b>Parts</b> tab.
+            </div>
+          </section>
+
+          <section class="settings-section" id="classic-images">
+            <h3>Avatar Images</h3>
+            <div class="upload-row">
+              <label>Idle PNG</label>
+              <div class="upload-preview-wrap">
+                <img id="preview-idle" class="upload-preview" src="" alt="">
+                <button class="upload-btn" id="btn-upload-idle">Upload Idle</button>
+                <input type="file" id="file-idle" accept="image/png,image/gif,image/webp,image/apng" hidden>
+                <button class="clear-btn" id="btn-clear-idle" title="Clear">✕</button>
+              </div>
+            </div>
+            <div class="upload-row">
+              <label>Talking PNG</label>
+              <div class="upload-preview-wrap">
+                <img id="preview-talking" class="upload-preview" src="" alt="">
+                <button class="upload-btn" id="btn-upload-talking">Upload Talking</button>
+                <input type="file" id="file-talking" accept="image/png,image/gif,image/webp,image/apng" hidden>
+                <button class="clear-btn" id="btn-clear-talking" title="Clear">✕</button>
+              </div>
+            </div>
+            <div class="upload-row">
+              <label>Blink PNG</label>
+              <div class="upload-preview-wrap">
+                <img id="preview-blink" class="upload-preview" src="" alt="">
+                <button class="upload-btn" id="btn-upload-blink">Upload Blink</button>
+                <input type="file" id="file-blink" accept="image/png,image/gif,image/webp,image/apng" hidden>
+                <button class="clear-btn" id="btn-clear-blink" title="Clear">✕</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <h3>Microphone</h3>
+            <div class="setting-row">
+              <label for="sensitivity-slider">Sensitivity <span id="sensitivity-val">15</span></label>
+              <input type="range" id="sensitivity-slider" min="0" max="100" value="15">
+            </div>
+            <div class="setting-row">
+              <label>Mic Status</label>
+              <span id="mic-status" class="mic-status-label">Not started</span>
+              <button id="btn-start-mic" class="small-btn">Start Mic</button>
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <h3>Blink</h3>
+            <div class="setting-row">
+              <label for="blink-min-slider">Min interval <span id="blink-min-val">3</span>s</label>
+              <input type="range" id="blink-min-slider" min="1" max="10" value="3">
+            </div>
+            <div class="setting-row">
+              <label for="blink-max-slider">Max interval <span id="blink-max-val">7</span>s</label>
+              <input type="range" id="blink-max-slider" min="2" max="20" value="7">
+            </div>
+            <div class="setting-row">
+              <label for="blink-duration-slider">Duration <span id="blink-duration-val">150</span>ms</label>
+              <input type="range" id="blink-duration-slider" min="50" max="500" value="150">
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <h3>Animation</h3>
+            <div class="setting-row">
+              <label for="bounce-toggle">Bounce on talking</label>
+              <input type="checkbox" id="bounce-toggle" checked>
+            </div>
+            <div class="setting-row">
+              <label for="silence-debounce-slider">Silence debounce <span id="silence-debounce-val">300</span>ms</label>
+              <input type="range" id="silence-debounce-slider" min="50" max="1000" step="50" value="300">
+            </div>
+          </section>
+        </div>
+
+        <!-- ── Parts tab ───────────────────────────────────────────────── -->
+        <div data-panel="parts" class="tab-panel">
+          <section class="settings-section">
+            <h3>Character parts & props</h3>
+            <div class="actions-row">
+              <button id="btn-add-part" class="action-btn accent">＋ Add part</button>
+            </div>
+            <div id="parts-list"></div>
+            <div class="obs-hint">
+              Slots control stacking: back hair → body → clothes → head → front
+              hair → face → accessory → prop. Upload a PNG/GIF/APNG per part,
+              pick an animation, and it moves live. Props go in the
+              <b>Prop / item</b> slot.
+            </div>
+          </section>
+        </div>
+
+        <!-- ── States tab ─────────────────────────────────────────────── -->
+        <div data-panel="states" class="tab-panel">
+          <section class="settings-section">
+            <h3>Custom states</h3>
+            <div class="actions-row">
+              <button id="btn-add-state" class="action-btn accent">＋ Add state</button>
+            </div>
+            <div id="states-list"></div>
+            <div class="obs-hint">
+              Bind states to inputs in the <b>Inputs</b> tab. Give parts a
+              per-state variant (in <b>Parts</b>) so e.g. the face changes when
+              the state is active.
+            </div>
+          </section>
+        </div>
+
+        <!-- ── Inputs tab ─────────────────────────────────────────────── -->
+        <div data-panel="inputs" class="tab-panel">
+          <section class="settings-section">
+            <h3>Input bindings</h3>
+            <div id="input-monitor" class="input-monitor">Last input: <b>—</b></div>
+            <div id="gamepad-status" class="gamepad-status">🎮 No controller detected</div>
+            <div class="actions-row">
+              <button id="btn-listen" class="action-btn accent">🎯 Listen for input</button>
+            </div>
+            <div id="bindings-list"></div>
+            <div class="setting-row" style="margin-top:8px">
+              <label for="global-keys-toggle">Global hotkeys (works while unfocused)</label>
+              <input type="checkbox" id="global-keys-toggle">
+            </div>
+            <div id="global-keys-status" class="obs-hint">Off</div>
+            <div class="obs-hint">
+              Keyboard, mouse buttons, double-click, wheel and controller buttons
+              are all bindable. Inputs are captured here in the app and relayed
+              to OBS automatically. Gamepads need one button press to wake up.
+              Global hotkeys are Electron-only and require Ctrl/Alt/Shift so they
+              never swallow plain typing.
+            </div>
+          </section>
+        </div>
+
+        <!-- ── Filter tab ─────────────────────────────────────────────── -->
+        <div data-panel="filter" class="tab-panel">
+          <section class="settings-section">
+            <h3>Screen-reactive filter</h3>
+            <div class="setting-row">
+              <label for="filter-enabled">Enabled</label>
+              <input type="checkbox" id="filter-enabled" checked>
+            </div>
+            <div class="setting-row">
+              <label>Capture</label>
+              <button id="btn-filter" class="small-btn">▶ Start screen capture</button>
+            </div>
+            <div class="setting-row">
+              <label>Status</label>
+              <span id="filter-status" class="mic-status-label">idle</span>
+              <span id="filter-swatch" class="filter-swatch" title=""></span>
+            </div>
+            <div class="setting-row">
+              <label for="filter-strength">Strength <span id="filter-strength-val">70</span></label>
+              <input type="range" id="filter-strength" min="0" max="100" value="70">
+            </div>
+            <div class="setting-row">
+              <label for="filter-dark">Darkness response <span id="filter-dark-val">45</span></label>
+              <input type="range" id="filter-dark" min="0" max="100" value="45">
+            </div>
+            <div class="setting-row">
+              <label for="filter-hue">Color response <span id="filter-hue-val">60</span></label>
+              <input type="range" id="filter-hue" min="0" max="100" value="60">
+            </div>
+            <div class="setting-row">
+              <label for="filter-smoothing">Smoothing <span id="filter-smoothing-val">350</span>ms</label>
+              <input type="range" id="filter-smoothing" min="50" max="2000" step="50" value="350">
+            </div>
+            <div class="obs-hint">
+              Samples your screen a few times per second and blends its average
+              color onto the avatar: dark scenes dim it, blue scenes tint it
+              blue. The avatar keeps its transparency, so OBS chroma-free
+              capture still works. The sampled color is relayed to the OBS
+              source automatically (desktop app).
+            </div>
+          </section>
+        </div>
+
+        <!-- ── Config actions (always visible) ───────────────────────── -->
+        <section class="settings-section actions-section">
+          <h3>Config</h3>
+          <div class="actions-row">
+            <button id="btn-save-config" class="action-btn">💾 Save Config</button>
+            <button id="btn-load-config" class="action-btn">📂 Load Config</button>
+            <input type="file" id="file-config" accept=".json" hidden>
+          </div>
+          <div class="actions-row">
+            <button id="btn-obs-source" class="action-btn accent">🎥 Open OBS Source</button>
+          </div>
+          <div class="obs-hint">
+            OBS: add <b>obs-source.html</b> as a Browser Source (Local File or
+            <code>http://127.0.0.1:8787/obs-source.html</code> while the desktop
+            app runs) and enable microphone permissions in OBS settings.
+          </div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <script src="config.js"></script>
+  <script src="relay.js"></script>
+  <script src="parts.js"></script>
+  <script src="inputs.js"></script>
+  <script src="screen-filter.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

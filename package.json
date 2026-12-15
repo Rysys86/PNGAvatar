@@ -1,0 +1,22 @@
+{
+  "name": "pngavatar",
+  "version": "1.0.0",
+  "description": "PNGtuber avatar software with layered parts, input-driven states, a screen-reactive filter, and OBS support",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build-linux": "electron-builder --linux",
+    "build-win": "electron-builder --win",
+    "serve": "npx serve . -p 3000"
+  },
+  "devDependencies": {
+    "electron": "^28.0.0",
+    "electron-builder": "^24.0.0"
+  },
+  "build": {
+    "appId": "com.pngavatar.app",
+    "productName": "PNGAvatar",
+    "linux": { "target": "AppImage" },
+    "win": { "target": "nsis" }
+  }
+}
