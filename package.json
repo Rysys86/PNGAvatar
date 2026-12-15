@@ -16,6 +16,15 @@
   "build": {
     "appId": "com.pngavatar.app",
     "productName": "PNGAvatar",
+    "files": [
+      "main.js",
+      "preload.js",
+      "index.html",
+      "obs-source.html",
+      "*.js",
+      "*.css",
+      "package.json"
+    ],
     "linux": { "target": "AppImage" },
     "win": { "target": "nsis" }
   }
