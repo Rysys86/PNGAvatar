@@ -23,4 +23,14 @@ contextBridge.exposeInMainWorld('pngavatar', {
   onGlobalKey: (cb) => {
     ipcRenderer.on('globalkey', (event, code) => cb(code));
   },
+
+  /** Dedicated folder storage for config & images */
+  storage: {
+    getDir:     ()    => ipcRenderer.invoke('storage:getDir'),
+    chooseDir:  ()    => ipcRenderer.invoke('storage:chooseDir'),
+    resetDir:   ()    => ipcRenderer.invoke('storage:resetDir'),
+    openDir:    ()    => ipcRenderer.invoke('storage:openDir'),
+    saveConfig: (cfg) => ipcRenderer.invoke('storage:saveConfig', cfg),
+    loadConfig: ()    => ipcRenderer.invoke('storage:loadConfig'),
+  },
 });

@@ -20,6 +20,19 @@
 }
 
 /* ── Classic (single image per state) layers ─────────────────────────────── */
+#classic-wrap {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  will-change: transform;
+  --amp: 4;
+  --speed: 3.5s;
+}
+
+#classic-wrap.breathing {
+  animation: pa-breathe var(--speed) ease-in-out infinite alternate;
+}
+
 .avatar-img {
   position: absolute;
   inset: 0;
@@ -27,7 +40,6 @@
   height: 100%;
   object-fit: contain;
   opacity: 0;
-  transition: opacity 0.08s ease;
   pointer-events: none;
 }
 

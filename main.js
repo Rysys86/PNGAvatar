@@ -226,7 +226,137 @@ function startRelay(rootDir, onReady) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-//  IPC: screen sampling + global hotkeys
+//  Dedicated Data Folder (config + images)
+// ═══════════════════════════════════════════════════════════════════════════
+
+const IMAGE_EXT = {
+  'image/png': '.png',
+  'image/gif': '.gif',
+  'image/webp': '.webp',
+  'image/apng': '.apng',
+  'image/jpeg': '.jpg',
+  'image/svg+xml': '.svg'
+};
+
+const EXT_MIME = {
+  '.png': 'image/png',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.apng': 'image/apng',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml'
+};
+
+function getSettingsPath() {
+  return path.join(app.getPath('userData'), 'app-settings.json');
+}
+
+function getDefaultDataDir() {
+  return path.join(app.getPath('userData'), 'PNGAvatarData');
+}
+
+function getDataDir() {
+  try {
+    const raw = fs.readFileSync(getSettingsPath(), 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.dataDir === 'string' && parsed.dataDir.trim()) {
+      return parsed.dataDir;
+    }
+  } catch (e) {}
+  return getDefaultDataDir();
+}
+
+function setDataDir(dir) {
+  const sPath = getSettingsPath();
+  fs.mkdirSync(path.dirname(sPath), { recursive: true });
+  fs.writeFileSync(sPath, JSON.stringify({ dataDir: dir }, null, 2), 'utf8');
+}
+
+function ensureDataDir(dir) {
+  fs.mkdirSync(path.join(dir, 'images'), { recursive: true });
+}
+
+function saveConfigToDir(dir, cfg) {
+  ensureDataDir(dir);
+  const out = JSON.parse(JSON.stringify(cfg));
+  const imagesDir = path.join(dir, 'images');
+
+  function extractImage(src, baseName) {
+    if (typeof src !== 'string' || !src.startsWith('data:image/')) return src;
+    const m = src.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+    if (!m) return src;
+    const ext = IMAGE_EXT[m[1].toLowerCase()] || '.png';
+    const fileName = baseName + ext;
+    fs.writeFileSync(path.join(imagesDir, fileName), Buffer.from(m[2], 'base64'));
+    return 'images/' + fileName;
+  }
+
+  if (out.images && typeof out.images === 'object') {
+    ['idle', 'talking', 'blink'].forEach(k => {
+      if (out.images[k]) out.images[k] = extractImage(out.images[k], 'classic-' + k);
+    });
+  }
+
+  if (Array.isArray(out.parts)) {
+    out.parts.forEach(p => {
+      if (!p || !p.id) return;
+      const safeId = String(p.id).replace(/[^a-zA-Z0-9_-]/g, '_');
+      if (p.src) p.src = extractImage(p.src, 'part-' + safeId);
+      if (p.variants && typeof p.variants === 'object') {
+        Object.keys(p.variants).forEach(st => {
+          if (p.variants[st]) {
+            const safeSt = String(st).replace(/[^a-zA-Z0-9_-]/g, '_');
+            p.variants[st] = extractImage(p.variants[st], 'part-' + safeId + '-' + safeSt);
+          }
+        });
+      }
+    });
+  }
+
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(out, null, 2), 'utf8');
+  return true;
+}
+
+function loadConfigFromDir(dir) {
+  const cfgPath = path.join(dir, 'config.json');
+  if (!fs.existsSync(cfgPath)) return null;
+  const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+  const root = path.normalize(dir);
+
+  function resolveImage(src) {
+    if (typeof src !== 'string' || !src.startsWith('images/')) return src;
+    const full = path.normalize(path.join(root, src));
+    if (!full.startsWith(root) || !fs.existsSync(full)) return '';
+    const ext = path.extname(full).toLowerCase();
+    const mime = EXT_MIME[ext] || 'image/png';
+    const b64 = fs.readFileSync(full).toString('base64');
+    return `data:${mime};base64,${b64}`;
+  }
+
+  if (cfg.images && typeof cfg.images === 'object') {
+    ['idle', 'talking', 'blink'].forEach(k => {
+      if (cfg.images[k]) cfg.images[k] = resolveImage(cfg.images[k]);
+    });
+  }
+
+  if (Array.isArray(cfg.parts)) {
+    cfg.parts.forEach(p => {
+      if (!p) return;
+      if (p.src) p.src = resolveImage(p.src);
+      if (p.variants && typeof p.variants === 'object') {
+        Object.keys(p.variants).forEach(st => {
+          if (p.variants[st]) p.variants[st] = resolveImage(p.variants[st]);
+        });
+      }
+    });
+  }
+
+  return cfg;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  IPC: screen sampling + global hotkeys + storage
 // ═══════════════════════════════════════════════════════════════════════════
 
 function registerIpc() {
@@ -277,6 +407,59 @@ function registerIpc() {
       }
     });
     return { ok, fail };
+  });
+
+  // Storage: dedicated folder for config + images
+  ipcMain.handle('storage:getDir', () => {
+    const dir = getDataDir();
+    const defaultDir = getDefaultDataDir();
+    return { dir, defaultDir, isDefault: dir === defaultDir };
+  });
+
+  ipcMain.handle('storage:chooseDir', async () => {
+    const cur = getDataDir();
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose PNGAvatar Data Folder',
+      defaultPath: fs.existsSync(cur) ? cur : app.getPath('documents'),
+      properties: ['openDirectory', 'createDirectory']
+    });
+    if (res.canceled || !res.filePaths || !res.filePaths[0]) return null;
+    const dir = res.filePaths[0];
+    setDataDir(dir);
+    ensureDataDir(dir);
+    const hasConfig = fs.existsSync(path.join(dir, 'config.json'));
+    return { dir, hasConfig };
+  });
+
+  ipcMain.handle('storage:resetDir', () => {
+    const dir = getDefaultDataDir();
+    setDataDir(dir);
+    ensureDataDir(dir);
+    const hasConfig = fs.existsSync(path.join(dir, 'config.json'));
+    return { dir, hasConfig };
+  });
+
+  ipcMain.handle('storage:openDir', () => {
+    const dir = getDataDir();
+    ensureDataDir(dir);
+    return shell.openPath(dir);
+  });
+
+  ipcMain.handle('storage:saveConfig', (event, cfg) => {
+    try {
+      saveConfigToDir(getDataDir(), cfg);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  });
+
+  ipcMain.handle('storage:loadConfig', () => {
+    try {
+      return loadConfigFromDir(getDataDir());
+    } catch (e) {
+      return null;
+    }
   });
 }
 

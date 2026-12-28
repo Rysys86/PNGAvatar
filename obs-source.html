@@ -58,9 +58,11 @@
   <div id="avatar-wrap">
     <div id="avatar-layers">
       <canvas id="fallback" width="600" height="600"></canvas>
-      <img id="img-idle"    class="avatar-img active" src="" alt="" draggable="false">
-      <img id="img-talking" class="avatar-img"        src="" alt="" draggable="false">
-      <img id="img-blink"   class="avatar-img"        src="" alt="" draggable="false">
+      <div id="classic-wrap">
+        <img id="img-idle"    class="avatar-img active" src="" alt="" draggable="false" decoding="sync">
+        <img id="img-talking" class="avatar-img"        src="" alt="" draggable="false" decoding="sync">
+        <img id="img-blink"   class="avatar-img"        src="" alt="" draggable="false" decoding="sync">
+      </div>
       <!-- part layers injected here by parts.js -->
     </div>
   </div>
@@ -84,6 +86,9 @@
       images: { idle: '', talking: '', blink: '' },
       parts: [], states: [], bindings: [],
       bounce: params.get('bounce') === '1',
+      classicBreathe: false,
+      classicBreatheSpeed: 3.5,
+      classicBreatheAmp: 4,
       sensitivity: Number(params.get('sensitivity') || 15),
       blinkMin: 3, blinkMax: 7, blinkDuration: 150, silenceDebounce: 300,
       filter: { enabled: true, strength: 70, darkAmt: 45, hueAmt: 60, smoothing: 350 }
@@ -107,6 +112,7 @@
     const imgIdle    = document.getElementById('img-idle');
     const imgTalking = document.getElementById('img-talking');
     const imgBlink   = document.getElementById('img-blink');
+    const classicWrap= document.getElementById('classic-wrap');
     const fallback   = document.getElementById('fallback');
     const debugEl    = document.getElementById('relay-debug');
     const layers     = document.getElementById('avatar-layers');
@@ -144,6 +150,13 @@
 
       const bouncing = cfg.bounce && state === 'talking' && !blinking;
       renderer.setBounce(bouncing);
+
+      if (classicWrap) {
+        const breathing = cfg.renderMode !== 'parts' && !!cfg.classicBreathe;
+        classicWrap.classList.toggle('breathing', breathing);
+        classicWrap.style.setProperty('--speed', (cfg.classicBreatheSpeed || 3.5) + 's');
+        classicWrap.style.setProperty('--amp', String(cfg.classicBreatheAmp != null ? cfg.classicBreatheAmp : 4));
+      }
 
       debugEl.textContent = 'PNGAvatar: ' + (fresh ? 'relayed' : 'standalone mic')
         + ' · ' + state + (blinking ? ' (blink)' : '');
@@ -268,6 +281,9 @@
       if (msg.images) cfg.images = Object.assign({ idle: '', talking: '', blink: '' }, msg.images);
       if (msg.filter) cfg.filter = Object.assign(cfg.filter, msg.filter);
       if (typeof msg.bounce === 'boolean') cfg.bounce = msg.bounce;
+      if (typeof msg.classicBreathe === 'boolean') cfg.classicBreathe = msg.classicBreathe;
+      if (msg.classicBreatheSpeed != null) cfg.classicBreatheSpeed = msg.classicBreatheSpeed;
+      if (msg.classicBreatheAmp != null) cfg.classicBreatheAmp = msg.classicBreatheAmp;
       if (msg.sensitivity != null) cfg.sensitivity = msg.sensitivity;
       if (msg.blinkMin != null) cfg.blinkMin = msg.blinkMin;
       if (msg.blinkMax != null) cfg.blinkMax = msg.blinkMax;
@@ -276,9 +292,13 @@
       if (Array.isArray(msg.parts)) cfg.parts = msg.parts;
       if (Array.isArray(msg.states)) cfg.states = msg.states;
 
-      imgIdle.src = cfg.images.idle || '';
-      imgTalking.src = cfg.images.talking || '';
-      imgBlink.src = cfg.images.blink || '';
+      const setImg = (el, src) => {
+        const next = src || '';
+        if (el.getAttribute('src') !== next) el.src = next;
+      };
+      setImg(imgIdle, cfg.images.idle);
+      setImg(imgTalking, cfg.images.talking);
+      setImg(imgBlink, cfg.images.blink);
       renderer.sync(cfg.parts);
       render();
     }

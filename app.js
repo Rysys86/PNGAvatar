@@ -15,6 +15,7 @@
       this.imgIdle    = document.getElementById('img-idle');
       this.imgTalking = document.getElementById('img-talking');
       this.imgBlink   = document.getElementById('img-blink');
+      this.classicWrap= document.getElementById('classic-wrap');
       this.fallback   = document.getElementById('avatar-canvas-fallback');
       this.layers     = document.getElementById('avatar-layers');
       this.vuCanvas   = document.getElementById('vu-meter');
@@ -29,6 +30,11 @@
       this.blinkDurationSlider  = document.getElementById('blink-duration-slider');
       this.blinkDurationVal     = document.getElementById('blink-duration-val');
       this.bounceToggle         = document.getElementById('bounce-toggle');
+      this.classicBreatheToggle = document.getElementById('classic-breathe-toggle');
+      this.classicBreatheSpeed  = document.getElementById('classic-breathe-speed');
+      this.classicBreatheSpeedVal = document.getElementById('classic-breathe-speed-val');
+      this.classicBreatheAmp    = document.getElementById('classic-breathe-amp');
+      this.classicBreatheAmpVal = document.getElementById('classic-breathe-amp-val');
       this.silenceDebounceSlider= document.getElementById('silence-debounce-slider');
       this.silenceDebounceVal   = document.getElementById('silence-debounce-val');
       this.micStatusLabel       = document.getElementById('mic-status');
@@ -136,6 +142,26 @@
         this.cfg.bounce = this.bounceToggle.checked;
         this._contentChanged();
       });
+      if (this.classicBreatheToggle) {
+        this.classicBreatheToggle.addEventListener('change', () => {
+          this.cfg.classicBreathe = this.classicBreatheToggle.checked;
+          this._contentChanged();
+        });
+      }
+      if (this.classicBreatheSpeed) {
+        this.classicBreatheSpeed.addEventListener('input', () => {
+          this.cfg.classicBreatheSpeed = Number(this.classicBreatheSpeed.value);
+          this.classicBreatheSpeedVal.textContent = this.cfg.classicBreatheSpeed;
+          this._contentChanged();
+        });
+      }
+      if (this.classicBreatheAmp) {
+        this.classicBreatheAmp.addEventListener('input', () => {
+          this.cfg.classicBreatheAmp = Number(this.classicBreatheAmp.value);
+          this.classicBreatheAmpVal.textContent = this.cfg.classicBreatheAmp;
+          this._contentChanged();
+        });
+      }
       this.silenceDebounceSlider.addEventListener('input', () => {
         this.cfg.silenceDebounce = Number(this.silenceDebounceSlider.value);
         this.silenceDebounceVal.textContent = this.cfg.silenceDebounce;
@@ -224,6 +250,9 @@
         e.target.value = '';
       });
 
+      // Dedicated Data Folder (Electron only)
+      this._initDataFolderUI();
+
       // OBS source button
       const obsBtn = document.getElementById('btn-obs-source');
       if (obsBtn) obsBtn.addEventListener('click', () => {
@@ -269,12 +298,73 @@
       this._broadcastConfig();
     }
 
+    // ── Dedicated Data Folder (Electron) ────────────────────────────────────
+    _initDataFolderUI() {
+      const storage = window.pngavatar && window.pngavatar.storage;
+      const box = document.getElementById('data-folder-box');
+      const pathEl = document.getElementById('data-dir-path');
+      const btnChoose = document.getElementById('btn-choose-dir');
+      const btnOpen = document.getElementById('btn-open-dir');
+      const btnReset = document.getElementById('btn-reset-dir');
+      if (!storage || !box) return;
+
+      box.style.display = '';
+      const refreshDir = () => {
+        storage.getDir().then(info => {
+          if (!info || !pathEl) return;
+          pathEl.textContent = info.dir;
+          pathEl.title = info.dir;
+        }).catch(() => {});
+      };
+      refreshDir();
+
+      const handleDirSwitch = async (res) => {
+        if (!res) return;
+        refreshDir();
+        if (res.hasConfig) {
+          const loadExisting = confirm(
+            'Found existing config.json in this folder.\n\nOK = Load config from this folder\nCancel = Overwrite with current config & images'
+          );
+          if (loadExisting) {
+            const loaded = await storage.loadConfig();
+            if (loaded) this.applyConfig(loaded);
+            return;
+          }
+        }
+        await storage.saveConfig(window.migrateConfig(JSON.parse(JSON.stringify(this.cfg))));
+      };
+
+      if (btnChoose) btnChoose.addEventListener('click', async () => {
+        const res = await storage.chooseDir();
+        await handleDirSwitch(res);
+      });
+      if (btnOpen) btnOpen.addEventListener('click', () => storage.openDir());
+      if (btnReset) btnReset.addEventListener('click', async () => {
+        const res = await storage.resetDir();
+        await handleDirSwitch(res);
+      });
+    }
+
     // ── Images ───────────────────────────────────────────────────────────────
     _applyImage(type, dataURL) {
       const imgEl   = document.getElementById(`img-${type}`);
       const preview = document.getElementById(`preview-${type}`);
-      if (imgEl) imgEl.src = dataURL || '';
-      if (preview) preview.src = dataURL || '';
+      const next = dataURL || '';
+      if (preview && preview.getAttribute('src') !== next) preview.src = next;
+      if (imgEl && imgEl.getAttribute('src') !== next) {
+        if (!next) {
+          imgEl.src = '';
+        } else {
+          const pre = new Image();
+          pre.onload = () => {
+            imgEl.src = next;
+            this._updateFallbackVisibility();
+            this._renderState();
+          };
+          pre.src = next;
+          return;
+        }
+      }
       this._updateFallbackVisibility();
       this._renderState();
     }
@@ -331,6 +421,14 @@
       // Bounce
       const bounce = this.cfg.bounce && effective === STATE.TALKING && !blinking;
       this.partsRenderer.setBounce(bounce);
+
+      // Classic breathing
+      if (this.classicWrap) {
+        const breathing = this.cfg.renderMode !== 'parts' && !!this.cfg.classicBreathe;
+        this.classicWrap.classList.toggle('breathing', breathing);
+        this.classicWrap.style.setProperty('--speed', (this.cfg.classicBreatheSpeed || 3.5) + 's');
+        this.classicWrap.style.setProperty('--amp', String(this.cfg.classicBreatheAmp != null ? this.cfg.classicBreatheAmp : 4));
+      }
 
       this._updateFallbackVisibility();
     }
@@ -532,6 +630,9 @@
         parts: this.cfg.parts,
         states: this.cfg.states,
         bounce: this.cfg.bounce,
+        classicBreathe: this.cfg.classicBreathe,
+        classicBreatheSpeed: this.cfg.classicBreatheSpeed,
+        classicBreatheAmp: this.cfg.classicBreatheAmp,
         sensitivity: this.cfg.sensitivity,
         blinkMin: this.cfg.blinkMin,
         blinkMax: this.cfg.blinkMax,
@@ -592,6 +693,15 @@
       this.blinkDurationSlider.value = this.cfg.blinkDuration;
       this.blinkDurationVal.textContent = this.cfg.blinkDuration;
       this.bounceToggle.checked = this.cfg.bounce;
+      if (this.classicBreatheToggle) this.classicBreatheToggle.checked = !!this.cfg.classicBreathe;
+      if (this.classicBreatheSpeed) {
+        this.classicBreatheSpeed.value = this.cfg.classicBreatheSpeed;
+        this.classicBreatheSpeedVal.textContent = this.cfg.classicBreatheSpeed;
+      }
+      if (this.classicBreatheAmp) {
+        this.classicBreatheAmp.value = this.cfg.classicBreatheAmp;
+        this.classicBreatheAmpVal.textContent = this.cfg.classicBreatheAmp;
+      }
       this.silenceDebounceSlider.value = this.cfg.silenceDebounce;
       this.silenceDebounceVal.textContent = this.cfg.silenceDebounce;
 
@@ -613,8 +723,8 @@
         const imgEl = document.getElementById(`img-${type}`);
         const preview = document.getElementById(`preview-${type}`);
         const src = (this.cfg.images && this.cfg.images[type]) || '';
-        if (imgEl) imgEl.src = src;
-        if (preview) preview.src = src;
+        if (imgEl && imgEl.getAttribute('src') !== src) imgEl.src = src;
+        if (preview && preview.getAttribute('src') !== src) preview.src = src;
       });
 
       // Modules

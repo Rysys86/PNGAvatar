@@ -88,6 +88,9 @@
     if (cfg.blinkMax == null) cfg.blinkMax = 7;
     if (cfg.blinkDuration == null) cfg.blinkDuration = 150;
     if (cfg.bounce == null) cfg.bounce = true;
+    if (cfg.classicBreathe == null) cfg.classicBreathe = false;
+    if (cfg.classicBreatheSpeed == null) cfg.classicBreatheSpeed = 3.5;
+    if (cfg.classicBreatheAmp == null) cfg.classicBreatheAmp = 4;
     if (cfg.silenceDebounce == null) cfg.silenceDebounce = 300;
 
     // Normalize parts
@@ -154,13 +157,16 @@
     reader.readAsText(file);
   };
 
-  // ── Autosave (debounced, IndexedDB) ───────────────────────────────────────
+  // ── Autosave (debounced, IndexedDB + dedicated folder) ───────────────────
   let saveTimer = null;
   window.autoSaveConfig = function autoSaveConfig(cfg) {
     if (!cfg) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       const migrated = migrateConfig(JSON.parse(JSON.stringify(cfg)));
+      if (window.pngavatar && window.pngavatar.storage) {
+        window.pngavatar.storage.saveConfig(migrated).catch(() => {});
+      }
       idbSet(DB_KEY, migrated).catch(() => {
         // Fallback: slim localStorage copy (no images)
         try {
@@ -175,7 +181,7 @@
 
   // ── Autoload ───────────────────────────────────────────────────────────────
   window.autoLoadConfig = function autoLoadConfig() {
-    return idbGet(DB_KEY).then(stored => {
+    const loadFromIdb = () => idbGet(DB_KEY).then(stored => {
       if (stored && typeof stored === 'object') return migrateConfig(stored);
       // v1 migration path: localStorage
       try {
@@ -191,6 +197,13 @@
         return raw ? migrateConfig(JSON.parse(raw)) : null;
       } catch (e) { return null; }
     });
+
+    if (window.pngavatar && window.pngavatar.storage) {
+      return window.pngavatar.storage.loadConfig()
+        .then(diskCfg => (diskCfg && typeof diskCfg === 'object') ? migrateConfig(diskCfg) : loadFromIdb())
+        .catch(() => loadFromIdb());
+    }
+    return loadFromIdb();
   };
 
   window.migrateConfig = migrateConfig;

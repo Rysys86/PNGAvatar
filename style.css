@@ -141,7 +141,6 @@ html, body {
   height: 100%;
   object-fit: contain;
   opacity: 0;
-  transition: opacity 0.08s ease;
   pointer-events: none;
 }
 
@@ -345,6 +344,19 @@ html, body {
   font-size: 10px;
   color: var(--text-muted);
   line-height: 1.4;
+}
+
+.data-dir-path {
+  font-size: 11px;
+  font-family: monospace;
+  color: var(--text-primary);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 5px 7px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .actions-row {
