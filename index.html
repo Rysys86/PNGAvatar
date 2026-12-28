@@ -109,10 +109,13 @@
               <label for="sensitivity-slider">Sensitivity <span id="sensitivity-val">15</span></label>
               <input type="range" id="sensitivity-slider" min="0" max="100" value="15">
             </div>
+            <div class="mic-bar-wrap">
+              <canvas id="mic-level-bar" width="290" height="14"></canvas>
+            </div>
             <div class="setting-row">
               <label>Mic Status</label>
-              <span id="mic-status" class="mic-status-label">Not started</span>
-              <button id="btn-start-mic" class="small-btn">Start Mic</button>
+              <span id="mic-status" class="mic-status-label">Off</span>
+              <button id="btn-start-mic" class="small-btn">Turn Mic On</button>
             </div>
           </section>
 

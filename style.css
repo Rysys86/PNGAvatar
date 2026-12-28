@@ -312,6 +312,21 @@ html, body {
   cursor: pointer;
 }
 
+.mic-bar-wrap {
+  margin: -2px 0 8px 0;
+  display: flex;
+  justify-content: flex-end;
+}
+
+#mic-level-bar {
+  width: 100%;
+  height: 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  display: block;
+}
+
 .mic-status-label {
   font-size: 11px;
   color: var(--warn);

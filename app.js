@@ -19,6 +19,7 @@
       this.fallback   = document.getElementById('avatar-canvas-fallback');
       this.layers     = document.getElementById('avatar-layers');
       this.vuCanvas   = document.getElementById('vu-meter');
+      this.micLevelBar= document.getElementById('mic-level-bar');
       this.stateLabel = document.getElementById('state-label');
 
       this.sensitivitySlider    = document.getElementById('sensitivity-slider');
@@ -168,8 +169,11 @@
         this._contentChanged();
       });
 
-      // Mic button
-      this.btnStartMic.addEventListener('click', () => this._startMic());
+      // Mic toggle button
+      this.btnStartMic.addEventListener('click', () => {
+        if (this.micActive) this._stopMic();
+        else this._startMic();
+      });
 
       // Render mode (classic vs parts)
       const modeSel = document.getElementById('render-mode');
@@ -595,14 +599,35 @@
         this.micActive = true;
         this.micStatusLabel.textContent = 'Active';
         this.micStatusLabel.className = 'mic-status-label active';
-        this.btnStartMic.textContent = 'Mic On';
-        this.btnStartMic.disabled = true;
+        this.btnStartMic.textContent = 'Turn Mic Off';
 
         this._micLoop();
       } catch (err) {
         this.micStatusLabel.textContent = 'Error: ' + err.message;
         this.micStatusLabel.className = 'mic-status-label error';
       }
+    }
+
+    _stopMic() {
+      this.micActive = false;
+      if (this.silenceTimer) { clearTimeout(this.silenceTimer); this.silenceTimer = null; }
+      if (this.micStream) {
+        this.micStream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+        this.micStream = null;
+      }
+      if (this.audioCtx) {
+        try { this.audioCtx.close(); } catch (e) {}
+        this.audioCtx = null;
+      }
+      this.analyser = null;
+      this.dataArray = null;
+      this.rmsVolume = 0;
+      document.documentElement.style.setProperty('--talk-amp', '0');
+      this._setBase(STATE.IDLE);
+
+      this.micStatusLabel.textContent = 'Off';
+      this.micStatusLabel.className = 'mic-status-label';
+      this.btnStartMic.textContent = 'Turn Mic On';
     }
 
     _micLoop() {
@@ -616,12 +641,12 @@
       }
       this.rmsVolume = Math.sqrt(sum / this.dataArray.length);
 
-      // Drive per-part animation intensity
-      const amp = Math.min(1, this.rmsVolume * 6);
-      document.documentElement.style.setProperty('--talk-amp', amp.toFixed(3));
-
-      const threshold = this.cfg.sensitivity / 200;
+      const threshold = (this.cfg.sensitivity / 100) / 3;
       const isTalking = this.rmsVolume > threshold;
+
+      // No animate below sensitivity threshold
+      const amp = isTalking ? Math.min(1, this.rmsVolume * 3) : 0;
+      document.documentElement.style.setProperty('--talk-amp', amp.toFixed(3));
 
       if (isTalking) {
         if (this.silenceTimer) { clearTimeout(this.silenceTimer); this.silenceTimer = null; }
@@ -658,17 +683,14 @@
       }, this.cfg.blinkDuration);
     }
 
-    // ── VU meter ──────────────────────────────────────────────────────────────
+    // ── VU meter & sensitivity-aligned mic bar ──────────────────────────────
     _startVUDraw() {
-      const canvas = this.vuCanvas;
-      const ctx = canvas.getContext('2d');
-      const W = canvas.width, H = canvas.height;
-
-      const draw = () => {
+      const drawBar = (canvas, vol, talking, sensRatio) => {
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        const W = canvas.width, H = canvas.height;
         ctx.clearRect(0, 0, W, H);
-        const vol = Math.min(1, this.rmsVolume * 6);
         const fillW = vol * W;
-        const talking = this.base === STATE.TALKING;
 
         ctx.fillStyle = '#1e1f28';
         ctx.fillRect(0, 0, W, H);
@@ -680,14 +702,22 @@
         ctx.fillStyle = grad;
         ctx.fillRect(2, 2, Math.max(0, fillW - 4), H - 4);
 
-        const threshold = this.cfg.sensitivity / 200;
-        const markerX = (threshold * 6) * W;
-        ctx.strokeStyle = '#ffffff44';
-        ctx.lineWidth = 1;
+        const markerX = Math.max(1, Math.min(W - 2, sensRatio * W));
+        ctx.strokeStyle = '#ffffffaa';
+        ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.moveTo(Math.min(markerX, W - 2), 0);
-        ctx.lineTo(Math.min(markerX, W - 2), H);
+        ctx.moveTo(markerX, 0);
+        ctx.lineTo(markerX, H);
         ctx.stroke();
+      };
+
+      const draw = () => {
+        const vol = Math.min(1, this.rmsVolume * 3);
+        const talking = this.base === STATE.TALKING;
+        const sensRatio = Math.max(0, Math.min(1, this.cfg.sensitivity / 100));
+
+        drawBar(this.vuCanvas, vol, talking, sensRatio);
+        drawBar(this.micLevelBar, vol, talking, sensRatio);
 
         requestAnimationFrame(draw);
       };

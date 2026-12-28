@@ -259,9 +259,10 @@
         sum += v * v;
       }
       rmsVolume = Math.sqrt(sum / dataArray.length);
-      document.documentElement.style.setProperty('--talk-amp', Math.min(1, rmsVolume * 6).toFixed(3));
-
-      const isTalking = rmsVolume > (cfg.sensitivity / 200);
+      const threshold = (cfg.sensitivity / 100) / 3;
+      const isTalking = rmsVolume > threshold;
+      const amp = isTalking ? Math.min(1, rmsVolume * 3) : 0;
+      document.documentElement.style.setProperty('--talk-amp', amp.toFixed(3));
       if (isTalking) {
         if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
         if (localBase !== 'talking') { localBase = 'talking'; render(); }
