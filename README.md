@@ -12,7 +12,21 @@ for **OBS**.
   spin, nod…). Animated GIFs/APNGs play natively. Parts bounce harder while
   you talk.
 - **Classic mode** — the original 3-image (idle / talking / blink) system is
-  still there; switch per avatar under *Avatar → Rendering mode*.
+  still there; switch per avatar under *Avatar → Rendering mode*. Includes
+  optional **breathing animation** (adjustable speed & intensity) and
+  flicker-free instant image switching.
+- **Bounce animations** — choose from 5 bounce styles (`hop`, `squash`,
+  `jump`, `bob`, `wiggle`) with configurable height, speed, and optional
+  **react to mic volume**.
+- **Microphone & voice isolation** — input device selector, on/off toggle,
+  sensitivity-aligned level bar, **Auto-Calibrate** noise floor button, WebRTC
+  noise suppression + voice bandpass filter (100 Hz – 4.5 kHz), input gain,
+  smoothing, and hysteresis (prevents mouth flicker). No animation runs below
+  the sensitivity threshold.
+- **Multi-config manager & custom folders** — create, name, switch, delete,
+  import, and export configs as JSON; auto-loads the latest config on
+  startup. In the desktop app, choose custom folder locations for **configs**
+  and **uploaded images** directly in Settings.
 - **Custom states** — create named states (`angry`, `happy`, `shrug`…) with
   their own color and per-state part variants (e.g. a different face while
   angry).
@@ -87,14 +101,18 @@ Tips:
 | `inputs.js` | Keyboard / mouse / gamepad bindings + capture UI |
 | `screen-filter.js` | Screen sampling → tint/brightness output |
 | `relay.js` | WebSocket + BroadcastChannel message relay (shared with OBS page) |
-| `config.js` | Config schema v2, IndexedDB persistence, JSON export/import |
+| `config.js` | Config schema v2, multi-config persistence, IndexedDB & JSON import/export |
 | `avatar.css` | Shared layer stack + animation presets (both pages) |
 | `obs-source.html` | Thin OBS renderer: receives relayed state, renders avatar |
-| `main.js` | Electron + local HTTP/WebSocket relay + screen capture IPC |
-| `preload.js` | Context-isolated bridge (screen color, global hotkeys) |
+| `main.js` | Electron + local HTTP/WebSocket relay + folder storage & screen IPC |
+| `preload.js` | Context-isolated bridge (screen color, global hotkeys, folder storage) |
 
 State precedence: **input override → talking (mic) → idle**, with blinking as
 an independent overlay.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
 
 ## Limitations
 

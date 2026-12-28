@@ -778,7 +778,7 @@ function buildMenu(win) {
             dialog.showMessageBox(win, {
               type: 'info',
               title: 'About PNGAvatar',
-              message: 'PNGAvatar v1.0.2',
+              message: 'PNGAvatar v1.0.3',
               detail:
                 'PNGtuber avatar software for OBS and streaming.\n\n' +
                 '• Layered character parts & props with animations\n' +
