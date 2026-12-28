@@ -1,6 +1,6 @@
 {
   "name": "pngavatar",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "PNGtuber avatar software with layered parts, input-driven states, a screen-reactive filter, and OBS support",
   "main": "main.js",
   "scripts": {

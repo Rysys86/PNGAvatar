@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>PNGAvatar v1.0.1</title>
+  <title>PNGAvatar v1.0.2</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="avatar.css">
 </head>
@@ -22,7 +22,7 @@
   <div id="app">
     <header id="topbar">
       <span id="app-title">PNGAvatar</span>
-      <span id="app-version">v1.0.1</span>
+      <span id="app-version">v1.0.2</span>
       <div id="status-bar">
         State: <span id="state-label">Idle</span>
         <span id="relay-status" class="relay-status">relay: …</span>
@@ -260,31 +260,64 @@
 
         <!-- ── Config actions (always visible) ───────────────────────── -->
         <section class="settings-section actions-section">
-          <h3>Config</h3>
-          <div id="data-folder-box" style="display:none; margin-bottom:10px;">
+          <h3>Configs</h3>
+
+          <div class="setting-row">
+            <label for="config-select">Active Config</label>
+            <select id="config-select" style="flex:1.4"></select>
+          </div>
+          <div class="setting-row">
+            <label for="config-name">Config Name</label>
+            <input type="text" id="config-name" placeholder="Default" style="flex:1.4">
+          </div>
+          <div class="actions-row">
+            <button id="btn-save-active" class="action-btn accent">💾 Save</button>
+            <button id="btn-new-config" class="small-btn">＋ New</button>
+            <button id="btn-delete-config" class="small-btn">🗑 Delete</button>
+          </div>
+          <div class="actions-row">
+            <button id="btn-save-config" class="action-btn">⬇ Export</button>
+            <button id="btn-load-config" class="action-btn">⬆ Import</button>
+            <input type="file" id="file-config" accept=".json" hidden>
+          </div>
+
+          <div id="data-folder-box" style="display:none; margin-top:10px; padding-top:8px; border-top:1px solid var(--border);">
             <div class="setting-row" style="margin-bottom:4px;">
-              <label>Data Folder</label>
+              <label for="data-dir-path">Configs Folder</label>
             </div>
-            <div id="data-dir-path" class="data-dir-path" title="">—</div>
+            <input type="text" id="data-dir-path" class="data-dir-path" placeholder="Custom configs folder path" title="">
             <div class="actions-row" style="margin-top:6px;">
               <button id="btn-choose-dir" class="small-btn">📁 Choose</button>
               <button id="btn-open-dir" class="small-btn">↗ Open</button>
               <button id="btn-reset-dir" class="small-btn">↺ Default</button>
             </div>
+
+            <div class="setting-row" style="margin-top:8px; margin-bottom:4px;">
+              <label for="images-dir-path">Images Folder (uploaded images)</label>
+            </div>
+            <input type="text" id="images-dir-path" class="data-dir-path" placeholder="Custom images folder path" title="">
+            <div class="actions-row" style="margin-top:6px;">
+              <button id="btn-choose-images-dir" class="small-btn">📁 Choose</button>
+              <button id="btn-open-images-dir" class="small-btn">↗ Open</button>
+              <button id="btn-reset-images-dir" class="small-btn">↺ Default</button>
+            </div>
           </div>
+        </section>
+
+        <section class="settings-section actions-section">
+          <h3>How to use in OBS</h3>
           <div class="actions-row">
-            <button id="btn-save-config" class="action-btn">💾 Save Config</button>
-            <button id="btn-load-config" class="action-btn">📂 Load Config</button>
-            <input type="file" id="file-config" accept=".json" hidden>
+            <button id="btn-obs-source" class="action-btn accent">🎥 Preview OBS Source</button>
+            <button id="btn-copy-obs-url" class="small-btn">📋 Copy URL</button>
           </div>
-          <div class="actions-row">
-            <button id="btn-obs-source" class="action-btn accent">🎥 Open OBS Source</button>
-          </div>
-          <div class="obs-hint">
-            OBS: add <b>obs-source.html</b> as a Browser Source (Local File or
-            <code>http://127.0.0.1:8787/obs-source.html</code> while the desktop
-            app runs) and enable microphone permissions in OBS settings.
-          </div>
+          <ol class="obs-steps">
+            <li>Keep <b>PNGAvatar</b> open while streaming (runs relay on port <code>8787</code>).</li>
+            <li>In OBS: <b>Sources → ＋ → Browser</b>.</li>
+            <li>Paste URL: <code id="obs-url-text">http://127.0.0.1:8787/obs-source.html</code></li>
+            <li>Set Width <code>800</code>, Height <code>800</code> (already transparent — no chroma key needed).</li>
+            <li>Uncheck <b>Shutdown source when not visible</b>.</li>
+            <li>All images, parts, states, breathing &amp; screen filter sync live.</li>
+          </ol>
         </section>
       </aside>
     </main>

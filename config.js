@@ -20,6 +20,12 @@
   const DB_NAME = 'pngavatar';
   const DB_STORE = 'kv';
   const DB_KEY = 'config';
+  const DB_INDEX_KEY = 'configs_index';
+  const DB_LAST_KEY = 'last_config_id';
+
+  function makeCfgId() {
+    return 'cfg_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+  }
 
   // ── IndexedDB helpers ──────────────────────────────────────────────────────
   let dbPromise = null;
@@ -62,6 +68,9 @@
   function migrateConfig(cfg) {
     if (!cfg || typeof cfg !== 'object') cfg = {};
     cfg.version = 2;
+    if (!cfg.id || typeof cfg.id !== 'string') cfg.id = 'default';
+    if (!cfg.name || typeof cfg.name !== 'string') cfg.name = 'Default';
+    if (!cfg.updatedAt) cfg.updatedAt = Date.now();
 
     if (!cfg.images) cfg.images = { idle: '', talking: '', blink: '' };
     if (!Array.isArray(cfg.parts)) cfg.parts = [];
@@ -127,12 +136,14 @@
   // ── Export / import ────────────────────────────────────────────────────────
   window.saveConfig = function saveConfig(cfg) {
     if (!cfg) return;
-    const json = JSON.stringify(migrateConfig(cfg), null, 2);
+    const migrated = migrateConfig(cfg);
+    const json = JSON.stringify(migrated, null, 2);
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
+    const slug = (migrated.name || 'pngavatar-config').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-|-$/g, '') || 'pngavatar-config';
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'pngavatar-config.json';
+    a.download = slug + '.json';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -146,9 +157,12 @@
       try {
         const cfg = JSON.parse(e.target.result);
         if (typeof cfg !== 'object' || cfg === null) throw new Error('Invalid config');
+        if (!cfg.id || cfg.id === 'default') cfg.id = makeCfgId();
+        if (!cfg.name) cfg.name = file.name.replace(/\.json$/i, '') || 'Imported';
+        cfg.updatedAt = Date.now();
         const migrated = migrateConfig(cfg);
         callback(migrated);
-        window.autoSaveConfig && window.autoSaveConfig(migrated);
+        window.saveConfigNow && window.saveConfigNow(migrated);
       } catch (err) {
         alert('Failed to load config: ' + err.message);
       }
@@ -157,46 +171,119 @@
     reader.readAsText(file);
   };
 
+  // ── Multi-config persistence (Electron disk + IndexedDB) ───────────────────
+  async function saveToIdb(migrated) {
+    try {
+      await idbSet('config_' + migrated.id, migrated);
+      await idbSet(DB_KEY, migrated);
+      await idbSet(DB_LAST_KEY, migrated.id);
+      const idx = (await idbGet(DB_INDEX_KEY)) || [];
+      const filtered = Array.isArray(idx) ? idx.filter(x => x && x.id !== migrated.id) : [];
+      filtered.unshift({ id: migrated.id, name: migrated.name, updatedAt: migrated.updatedAt });
+      await idbSet(DB_INDEX_KEY, filtered);
+    } catch (e) {
+      try {
+        const slim = JSON.parse(JSON.stringify(migrated));
+        slim.images = { idle: '', talking: '', blink: '' };
+        slim.parts.forEach(p => { p.src = ''; p.variants = {}; });
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(slim));
+      } catch (err) { /* quota */ }
+    }
+  }
+
+  window.saveConfigNow = async function saveConfigNow(cfg) {
+    if (!cfg) return false;
+    clearTimeout(saveTimer);
+    cfg.updatedAt = Date.now();
+    const migrated = migrateConfig(JSON.parse(JSON.stringify(cfg)));
+    if (window.pngavatar && window.pngavatar.storage) {
+      await window.pngavatar.storage.saveConfig(migrated).catch(() => {});
+    }
+    await saveToIdb(migrated);
+    return true;
+  };
+
+  window.listConfigs = async function listConfigs() {
+    if (window.pngavatar && window.pngavatar.storage) {
+      try {
+        const list = await window.pngavatar.storage.listConfigs();
+        if (Array.isArray(list)) return list;
+      } catch (e) {}
+    }
+    try {
+      const idx = await idbGet(DB_INDEX_KEY);
+      if (Array.isArray(idx) && idx.length) return idx;
+      const single = await idbGet(DB_KEY);
+      if (single && typeof single === 'object') {
+        const m = migrateConfig(single);
+        return [{ id: m.id, name: m.name, updatedAt: m.updatedAt }];
+      }
+    } catch (e) {}
+    return [];
+  };
+
+  window.loadConfigById = async function loadConfigById(id) {
+    if (window.pngavatar && window.pngavatar.storage) {
+      try {
+        const cfg = await window.pngavatar.storage.loadConfig(id);
+        if (cfg && typeof cfg === 'object') return migrateConfig(cfg);
+      } catch (e) {}
+    }
+    try {
+      const cfg = await idbGet('config_' + id);
+      if (cfg && typeof cfg === 'object') {
+        await idbSet(DB_LAST_KEY, id);
+        return migrateConfig(cfg);
+      }
+    } catch (e) {}
+    return null;
+  };
+
+  window.deleteConfigById = async function deleteConfigById(id) {
+    if (window.pngavatar && window.pngavatar.storage) {
+      try {
+        await window.pngavatar.storage.deleteConfig(id);
+      } catch (e) {}
+    }
+    try {
+      const idx = (await idbGet(DB_INDEX_KEY)) || [];
+      const next = Array.isArray(idx) ? idx.filter(x => x && x.id !== id) : [];
+      await idbSet(DB_INDEX_KEY, next);
+      const last = await idbGet(DB_LAST_KEY);
+      if (last === id) await idbSet(DB_LAST_KEY, next[0] ? next[0].id : '');
+    } catch (e) {}
+  };
+
   // ── Autosave (debounced, IndexedDB + dedicated folder) ───────────────────
   let saveTimer = null;
   window.autoSaveConfig = function autoSaveConfig(cfg) {
     if (!cfg) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
-      const migrated = migrateConfig(JSON.parse(JSON.stringify(cfg)));
-      if (window.pngavatar && window.pngavatar.storage) {
-        window.pngavatar.storage.saveConfig(migrated).catch(() => {});
-      }
-      idbSet(DB_KEY, migrated).catch(() => {
-        // Fallback: slim localStorage copy (no images)
-        try {
-          const slim = JSON.parse(JSON.stringify(migrated));
-          slim.images = { idle: '', talking: '', blink: '' };
-          slim.parts.forEach(p => { p.src = ''; p.variants = {}; });
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(slim));
-        } catch (e) { /* quota */ }
-      });
+      window.saveConfigNow(cfg);
     }, 300);
   };
 
-  // ── Autoload ───────────────────────────────────────────────────────────────
+  // ── Autoload (latest config) ───────────────────────────────────────────────
   window.autoLoadConfig = function autoLoadConfig() {
-    const loadFromIdb = () => idbGet(DB_KEY).then(stored => {
-      if (stored && typeof stored === 'object') return migrateConfig(stored);
-      // v1 migration path: localStorage
+    const loadFromIdb = async () => {
+      try {
+        const lastId = await idbGet(DB_LAST_KEY);
+        if (lastId) {
+          const byId = await idbGet('config_' + lastId);
+          if (byId && typeof byId === 'object') return migrateConfig(byId);
+        }
+        const stored = await idbGet(DB_KEY);
+        if (stored && typeof stored === 'object') return migrateConfig(stored);
+      } catch (e) {}
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (!raw) return null;
         const cfg = migrateConfig(JSON.parse(raw));
-        idbSet(DB_KEY, cfg).catch(() => {});   // promote to IndexedDB
+        idbSet(DB_KEY, cfg).catch(() => {});
         return cfg;
       } catch (e) { return null; }
-    }).catch(() => {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        return raw ? migrateConfig(JSON.parse(raw)) : null;
-      } catch (e) { return null; }
-    });
+    };
 
     if (window.pngavatar && window.pngavatar.storage) {
       return window.pngavatar.storage.loadConfig()
@@ -206,5 +293,6 @@
     return loadFromIdb();
   };
 
+  window.makeCfgId = makeCfgId;
   window.migrateConfig = migrateConfig;
 })();

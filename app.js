@@ -236,7 +236,74 @@
         });
       }
 
-      // Config buttons
+      // Config buttons (export / import / save / new / delete / select / name)
+      const cfgSelect = document.getElementById('config-select');
+      const cfgNameIn = document.getElementById('config-name');
+      const btnSaveActive = document.getElementById('btn-save-active');
+      const btnNewCfg = document.getElementById('btn-new-config');
+      const btnDelCfg = document.getElementById('btn-delete-config');
+
+      if (cfgNameIn) {
+        cfgNameIn.value = this.cfg.name || 'Default';
+        cfgNameIn.addEventListener('input', () => {
+          this.cfg.name = cfgNameIn.value.trim() || 'Default';
+          this._contentChanged();
+          this._refreshConfigList();
+        });
+      }
+
+      if (cfgSelect) {
+        cfgSelect.addEventListener('change', async () => {
+          const id = cfgSelect.value;
+          if (!id || id === this.cfg.id) return;
+          if (window.saveConfigNow) await window.saveConfigNow(this.cfg);
+          const loaded = window.loadConfigById && await window.loadConfigById(id);
+          if (loaded) this.applyConfig(loaded);
+        });
+      }
+
+      if (btnSaveActive) {
+        btnSaveActive.addEventListener('click', async () => {
+          if (window.saveConfigNow) await window.saveConfigNow(this.cfg);
+          await this._refreshConfigList();
+          const prev = btnSaveActive.textContent;
+          btnSaveActive.textContent = 'Saved ✓';
+          setTimeout(() => { btnSaveActive.textContent = prev; }, 1200);
+        });
+      }
+
+      if (btnNewCfg) {
+        btnNewCfg.addEventListener('click', async () => {
+          if (window.saveConfigNow) await window.saveConfigNow(this.cfg);
+          const name = prompt('New config name:', 'Avatar ' + (Math.floor(Math.random() * 90) + 10));
+          if (!name) return;
+          const fresh = window.migrateConfig({
+            id: window.makeCfgId ? window.makeCfgId() : ('cfg_' + Date.now()),
+            name: name.trim() || 'New Avatar'
+          });
+          if (window.saveConfigNow) await window.saveConfigNow(fresh);
+          this.applyConfig(fresh);
+        });
+      }
+
+      if (btnDelCfg) {
+        btnDelCfg.addEventListener('click', async () => {
+          const list = window.listConfigs ? await window.listConfigs() : [];
+          if (list.length <= 1) {
+            alert('Cannot delete the only config.');
+            return;
+          }
+          if (!confirm(`Delete config "${this.cfg.name}"?`)) return;
+          if (window.deleteConfigById) await window.deleteConfigById(this.cfg.id);
+          const nextList = window.listConfigs ? await window.listConfigs() : [];
+          if (nextList[0] && window.loadConfigById) {
+            const loaded = await window.loadConfigById(nextList[0].id);
+            if (loaded) this.applyConfig(loaded);
+          }
+          await this._refreshConfigList();
+        });
+      }
+
       document.getElementById('btn-save-config').addEventListener('click', () => {
         window.saveConfig && window.saveConfig(this.cfg);
       });
@@ -250,17 +317,32 @@
         e.target.value = '';
       });
 
-      // Dedicated Data Folder (Electron only)
+      // Dedicated Data & Images Folders (Electron only)
       this._initDataFolderUI();
+      this._refreshConfigList();
 
-      // OBS source button
+      // OBS source button + copy URL
       const obsBtn = document.getElementById('btn-obs-source');
-      if (obsBtn) obsBtn.addEventListener('click', () => {
+      const copyObsBtn = document.getElementById('btn-copy-obs-url');
+      const getObsUrl = () => {
         const isElectron = window.pngavatar && window.pngavatar.isElectron;
-        const url = isElectron
+        return isElectron
           ? 'http://127.0.0.1:8787/obs-source.html'
           : new URL('obs-source.html', window.location.href).href;
-        window.open(url, '_blank');
+      };
+      if (obsBtn) obsBtn.addEventListener('click', () => {
+        window.open(getObsUrl(), '_blank');
+      });
+      if (copyObsBtn) copyObsBtn.addEventListener('click', async () => {
+        const url = getObsUrl();
+        try {
+          await navigator.clipboard.writeText(url);
+          const prev = copyObsBtn.textContent;
+          copyObsBtn.textContent = 'Copied ✓';
+          setTimeout(() => { copyObsBtn.textContent = prev; }, 1200);
+        } catch (e) {
+          prompt('Copy OBS Browser Source URL:', url);
+        }
       });
     }
 
@@ -298,22 +380,44 @@
       this._broadcastConfig();
     }
 
-    // ── Dedicated Data Folder (Electron) ────────────────────────────────────
+    async _refreshConfigList() {
+      const sel = document.getElementById('config-select');
+      if (!sel || !window.listConfigs) return;
+      const list = await window.listConfigs();
+      const hasCurrent = list.some(c => c.id === this.cfg.id);
+      if (!hasCurrent) {
+        list.unshift({ id: this.cfg.id, name: this.cfg.name || 'Default', updatedAt: this.cfg.updatedAt || Date.now() });
+      }
+      sel.innerHTML = '';
+      list.forEach(item => {
+        const opt = document.createElement('option');
+        opt.value = item.id;
+        opt.textContent = item.name || item.id;
+        if (item.id === this.cfg.id) opt.selected = true;
+        sel.appendChild(opt);
+      });
+    }
+
+    // ── Dedicated Data & Images Folders (Electron) ──────────────────────────
     _initDataFolderUI() {
       const storage = window.pngavatar && window.pngavatar.storage;
       const box = document.getElementById('data-folder-box');
       const pathEl = document.getElementById('data-dir-path');
+      const imgPathEl = document.getElementById('images-dir-path');
       const btnChoose = document.getElementById('btn-choose-dir');
       const btnOpen = document.getElementById('btn-open-dir');
       const btnReset = document.getElementById('btn-reset-dir');
+      const btnImgChoose = document.getElementById('btn-choose-images-dir');
+      const btnImgOpen = document.getElementById('btn-open-images-dir');
+      const btnImgReset = document.getElementById('btn-reset-images-dir');
       if (!storage || !box) return;
 
       box.style.display = '';
       const refreshDir = () => {
         storage.getDir().then(info => {
-          if (!info || !pathEl) return;
-          pathEl.textContent = info.dir;
-          pathEl.title = info.dir;
+          if (!info) return;
+          if (pathEl) { pathEl.value = info.dir; pathEl.title = info.dir; }
+          if (imgPathEl) { imgPathEl.value = info.imagesDir; imgPathEl.title = info.imagesDir; }
         }).catch(() => {});
       };
       refreshDir();
@@ -323,16 +427,38 @@
         refreshDir();
         if (res.hasConfig) {
           const loadExisting = confirm(
-            'Found existing config.json in this folder.\n\nOK = Load config from this folder\nCancel = Overwrite with current config & images'
+            'Found existing configs in this folder.\n\nOK = Load latest config from this folder\nCancel = Save current config into this folder'
           );
           if (loadExisting) {
             const loaded = await storage.loadConfig();
             if (loaded) this.applyConfig(loaded);
+            await this._refreshConfigList();
             return;
           }
         }
         await storage.saveConfig(window.migrateConfig(JSON.parse(JSON.stringify(this.cfg))));
+        await this._refreshConfigList();
       };
+
+      if (pathEl) {
+        pathEl.addEventListener('change', async () => {
+          const val = pathEl.value.trim();
+          if (!val) { refreshDir(); return; }
+          const res = await storage.setDir(val);
+          await handleDirSwitch(res);
+        });
+      }
+      if (imgPathEl) {
+        imgPathEl.addEventListener('change', async () => {
+          const val = imgPathEl.value.trim();
+          if (!val) { refreshDir(); return; }
+          const res = await storage.setImagesDir(val);
+          if (res) {
+            refreshDir();
+            await storage.saveConfig(window.migrateConfig(JSON.parse(JSON.stringify(this.cfg))));
+          }
+        });
+      }
 
       if (btnChoose) btnChoose.addEventListener('click', async () => {
         const res = await storage.chooseDir();
@@ -342,6 +468,20 @@
       if (btnReset) btnReset.addEventListener('click', async () => {
         const res = await storage.resetDir();
         await handleDirSwitch(res);
+      });
+
+      if (btnImgChoose) btnImgChoose.addEventListener('click', async () => {
+        const res = await storage.chooseImagesDir();
+        if (res) {
+          refreshDir();
+          await storage.saveConfig(window.migrateConfig(JSON.parse(JSON.stringify(this.cfg))));
+        }
+      });
+      if (btnImgOpen) btnImgOpen.addEventListener('click', () => storage.openImagesDir());
+      if (btnImgReset) btnImgReset.addEventListener('click', async () => {
+        await storage.resetImagesDir();
+        refreshDir();
+        await storage.saveConfig(window.migrateConfig(JSON.parse(JSON.stringify(this.cfg))));
       });
     }
 
@@ -682,6 +822,10 @@
       // Mutate in place — editors/inputs hold a reference to this object
       Object.keys(this.cfg).forEach(k => delete this.cfg[k]);
       Object.assign(this.cfg, migrated);
+
+      const cfgNameIn = document.getElementById('config-name');
+      if (cfgNameIn) cfgNameIn.value = this.cfg.name || 'Default';
+      this._refreshConfigList();
 
       // Sliders
       this.sensitivitySlider.value = this.cfg.sensitivity;

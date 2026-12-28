@@ -252,35 +252,102 @@ function getSettingsPath() {
   return path.join(app.getPath('userData'), 'app-settings.json');
 }
 
+function readAppSettings() {
+  try {
+    const raw = fs.readFileSync(getSettingsPath(), 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') return parsed;
+  } catch (e) {}
+  return {};
+}
+
+function writeAppSettings(patch) {
+  const sPath = getSettingsPath();
+  const next = Object.assign({}, readAppSettings(), patch);
+  fs.mkdirSync(path.dirname(sPath), { recursive: true });
+  fs.writeFileSync(sPath, JSON.stringify(next, null, 2), 'utf8');
+  return next;
+}
+
 function getDefaultDataDir() {
   return path.join(app.getPath('userData'), 'PNGAvatarData');
 }
 
 function getDataDir() {
+  const s = readAppSettings();
+  return (typeof s.dataDir === 'string' && s.dataDir.trim()) ? s.dataDir : getDefaultDataDir();
+}
+
+function getDefaultConfigsDir() {
+  return path.join(getDefaultDataDir(), 'configs');
+}
+
+function getConfigsDir() {
+  const s = readAppSettings();
+  if (typeof s.configsDir === 'string' && s.configsDir.trim()) return s.configsDir.trim();
+  if (typeof s.dataDir === 'string' && s.dataDir.trim()) return path.join(s.dataDir.trim(), 'configs');
+  return getDefaultConfigsDir();
+}
+
+function getDefaultImagesDir(dataDir) {
+  return path.join(dataDir || getDefaultDataDir(), 'images');
+}
+
+function getImagesDir() {
+  const s = readAppSettings();
+  return (typeof s.imagesDir === 'string' && s.imagesDir.trim()) ? s.imagesDir.trim() : getDefaultImagesDir();
+}
+
+function ensureDataDir(configsDir, imgDir) {
+  fs.mkdirSync(configsDir || getConfigsDir(), { recursive: true });
+  fs.mkdirSync(imgDir || getImagesDir(), { recursive: true });
+}
+
+function migrateLegacyConfigFile(configsDir) {
+  const legacy = path.join(path.dirname(configsDir), 'config.json');
+  if (!fs.existsSync(legacy)) return;
   try {
-    const raw = fs.readFileSync(getSettingsPath(), 'utf8');
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed.dataDir === 'string' && parsed.dataDir.trim()) {
-      return parsed.dataDir;
+    fs.mkdirSync(configsDir, { recursive: true });
+    const existing = fs.readdirSync(configsDir).filter(f => f.endsWith('.json'));
+    if (existing.length === 0) {
+      const cfg = JSON.parse(fs.readFileSync(legacy, 'utf8'));
+      const id = cfg.id || 'default';
+      cfg.id = id;
+      if (!cfg.name) cfg.name = 'Default';
+      if (!cfg.updatedAt) cfg.updatedAt = Date.now();
+      fs.writeFileSync(path.join(configsDir, id + '.json'), JSON.stringify(cfg, null, 2), 'utf8');
     }
   } catch (e) {}
-  return getDefaultDataDir();
 }
 
-function setDataDir(dir) {
-  const sPath = getSettingsPath();
-  fs.mkdirSync(path.dirname(sPath), { recursive: true });
-  fs.writeFileSync(sPath, JSON.stringify({ dataDir: dir }, null, 2), 'utf8');
+function listConfigsInDir(configsDir) {
+  ensureDataDir(configsDir);
+  migrateLegacyConfigFile(configsDir);
+  let files = [];
+  try { files = fs.readdirSync(configsDir).filter(f => f.endsWith('.json')); } catch (e) {}
+  const list = [];
+  files.forEach(f => {
+    try {
+      const cfg = JSON.parse(fs.readFileSync(path.join(configsDir, f), 'utf8'));
+      const id = cfg.id || path.basename(f, '.json');
+      list.push({
+        id,
+        name: cfg.name || 'Default',
+        updatedAt: Number(cfg.updatedAt || 0)
+      });
+    } catch (e) {}
+  });
+  list.sort((a, b) => b.updatedAt - a.updatedAt);
+  return list;
 }
 
-function ensureDataDir(dir) {
-  fs.mkdirSync(path.join(dir, 'images'), { recursive: true });
-}
-
-function saveConfigToDir(dir, cfg) {
-  ensureDataDir(dir);
+function saveConfigToDir(configsDir, imgDir, cfg) {
+  ensureDataDir(configsDir, imgDir);
   const out = JSON.parse(JSON.stringify(cfg));
-  const imagesDir = path.join(dir, 'images');
+  const id = String(out.id || 'default').replace(/[^a-zA-Z0-9_-]/g, '_');
+  out.id = id;
+  if (!out.name) out.name = 'Default';
+  out.updatedAt = Date.now();
 
   function extractImage(src, baseName) {
     if (typeof src !== 'string' || !src.startsWith('data:image/')) return src;
@@ -288,13 +355,14 @@ function saveConfigToDir(dir, cfg) {
     if (!m) return src;
     const ext = IMAGE_EXT[m[1].toLowerCase()] || '.png';
     const fileName = baseName + ext;
-    fs.writeFileSync(path.join(imagesDir, fileName), Buffer.from(m[2], 'base64'));
-    return 'images/' + fileName;
+    const dest = path.join(imgDir, fileName);
+    fs.writeFileSync(dest, Buffer.from(m[2], 'base64'));
+    return 'img://' + fileName;
   }
 
   if (out.images && typeof out.images === 'object') {
     ['idle', 'talking', 'blink'].forEach(k => {
-      if (out.images[k]) out.images[k] = extractImage(out.images[k], 'classic-' + k);
+      if (out.images[k]) out.images[k] = extractImage(out.images[k], id + '-classic-' + k);
     });
   }
 
@@ -302,32 +370,57 @@ function saveConfigToDir(dir, cfg) {
     out.parts.forEach(p => {
       if (!p || !p.id) return;
       const safeId = String(p.id).replace(/[^a-zA-Z0-9_-]/g, '_');
-      if (p.src) p.src = extractImage(p.src, 'part-' + safeId);
+      if (p.src) p.src = extractImage(p.src, id + '-part-' + safeId);
       if (p.variants && typeof p.variants === 'object') {
         Object.keys(p.variants).forEach(st => {
           if (p.variants[st]) {
             const safeSt = String(st).replace(/[^a-zA-Z0-9_-]/g, '_');
-            p.variants[st] = extractImage(p.variants[st], 'part-' + safeId + '-' + safeSt);
+            p.variants[st] = extractImage(p.variants[st], id + '-part-' + safeId + '-' + safeSt);
           }
         });
       }
     });
   }
 
-  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(out, null, 2), 'utf8');
-  return true;
+  fs.writeFileSync(path.join(configsDir, id + '.json'), JSON.stringify(out, null, 2), 'utf8');
+  writeAppSettings({ lastConfigId: id });
+  return { id, updatedAt: out.updatedAt };
 }
 
-function loadConfigFromDir(dir) {
-  const cfgPath = path.join(dir, 'config.json');
+function loadConfigFromDir(configsDir, imgDir, targetId) {
+  ensureDataDir(configsDir, imgDir);
+  migrateLegacyConfigFile(configsDir);
+  let id = targetId || readAppSettings().lastConfigId;
+  let cfgPath = id ? path.join(configsDir, String(id).replace(/[^a-zA-Z0-9_-]/g, '_') + '.json') : '';
+
+  if (!cfgPath || !fs.existsSync(cfgPath)) {
+    const list = listConfigsInDir(configsDir);
+    if (!list.length) return null;
+    id = list[0].id;
+    cfgPath = path.join(configsDir, String(id).replace(/[^a-zA-Z0-9_-]/g, '_') + '.json');
+  }
+
   if (!fs.existsSync(cfgPath)) return null;
   const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-  const root = path.normalize(dir);
+  const dataRoot = path.normalize(path.dirname(configsDir));
+  const imgRoot = path.normalize(imgDir);
 
   function resolveImage(src) {
-    if (typeof src !== 'string' || !src.startsWith('images/')) return src;
-    const full = path.normalize(path.join(root, src));
-    if (!full.startsWith(root) || !fs.existsSync(full)) return '';
+    if (typeof src !== 'string') return src;
+    let full = null;
+    if (src.startsWith('img://')) {
+      const name = path.basename(src.slice(6));
+      full = path.normalize(path.join(imgRoot, name));
+      if (!full.startsWith(imgRoot)) return '';
+    } else if (src.startsWith('images/')) {
+      // Backwards compatibility with v1.0.1 relative paths
+      const inImg = path.normalize(path.join(imgRoot, path.basename(src)));
+      const inData = path.normalize(path.join(dataRoot, src));
+      full = fs.existsSync(inImg) ? inImg : inData;
+    } else {
+      return src;
+    }
+    if (!full || !fs.existsSync(full)) return '';
     const ext = path.extname(full).toLowerCase();
     const mime = EXT_MIME[ext] || 'image/png';
     const b64 = fs.readFileSync(full).toString('base64');
@@ -352,6 +445,7 @@ function loadConfigFromDir(dir) {
     });
   }
 
+  writeAppSettings({ lastConfigId: cfg.id || id });
   return cfg;
 }
 
@@ -409,56 +503,134 @@ function registerIpc() {
     return { ok, fail };
   });
 
-  // Storage: dedicated folder for config + images
+  // Storage: dedicated folders for configs + images
   ipcMain.handle('storage:getDir', () => {
-    const dir = getDataDir();
-    const defaultDir = getDefaultDataDir();
-    return { dir, defaultDir, isDefault: dir === defaultDir };
+    const dir = getConfigsDir();
+    const defaultDir = getDefaultConfigsDir();
+    const imagesDir = getImagesDir();
+    const defaultImagesDir = getDefaultImagesDir();
+    return {
+      dir,
+      defaultDir,
+      isDefault: dir === defaultDir,
+      imagesDir,
+      defaultImagesDir,
+      isImagesDefault: imagesDir === defaultImagesDir,
+      lastConfigId: readAppSettings().lastConfigId || null
+    };
   });
 
   ipcMain.handle('storage:chooseDir', async () => {
-    const cur = getDataDir();
+    const cur = getConfigsDir();
     const res = await dialog.showOpenDialog(mainWindow, {
-      title: 'Choose PNGAvatar Data Folder',
+      title: 'Choose PNGAvatar Configs Folder',
       defaultPath: fs.existsSync(cur) ? cur : app.getPath('documents'),
       properties: ['openDirectory', 'createDirectory']
     });
     if (res.canceled || !res.filePaths || !res.filePaths[0]) return null;
     const dir = res.filePaths[0];
-    setDataDir(dir);
-    ensureDataDir(dir);
-    const hasConfig = fs.existsSync(path.join(dir, 'config.json'));
-    return { dir, hasConfig };
+    writeAppSettings({ configsDir: dir });
+    ensureDataDir(dir, getImagesDir());
+    const list = listConfigsInDir(dir);
+    return { dir, hasConfig: list.length > 0 };
+  });
+
+  ipcMain.handle('storage:setDir', (event, customDir) => {
+    const dir = typeof customDir === 'string' ? customDir.trim() : '';
+    if (!dir) return null;
+    writeAppSettings({ configsDir: dir });
+    ensureDataDir(dir, getImagesDir());
+    const list = listConfigsInDir(dir);
+    return { dir, hasConfig: list.length > 0 };
   });
 
   ipcMain.handle('storage:resetDir', () => {
-    const dir = getDefaultDataDir();
-    setDataDir(dir);
-    ensureDataDir(dir);
-    const hasConfig = fs.existsSync(path.join(dir, 'config.json'));
-    return { dir, hasConfig };
+    const dir = getDefaultConfigsDir();
+    writeAppSettings({ configsDir: '', dataDir: '' });
+    ensureDataDir(dir, getImagesDir());
+    const list = listConfigsInDir(dir);
+    return { dir, hasConfig: list.length > 0 };
   });
 
   ipcMain.handle('storage:openDir', () => {
-    const dir = getDataDir();
-    ensureDataDir(dir);
+    const dir = getConfigsDir();
+    ensureDataDir(dir, getImagesDir());
     return shell.openPath(dir);
+  });
+
+  ipcMain.handle('storage:chooseImagesDir', async () => {
+    const cur = getImagesDir();
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose PNGAvatar Images Folder',
+      defaultPath: fs.existsSync(cur) ? cur : app.getPath('pictures'),
+      properties: ['openDirectory', 'createDirectory']
+    });
+    if (res.canceled || !res.filePaths || !res.filePaths[0]) return null;
+    const imagesDir = res.filePaths[0];
+    writeAppSettings({ imagesDir });
+    fs.mkdirSync(imagesDir, { recursive: true });
+    return { imagesDir };
+  });
+
+  ipcMain.handle('storage:setImagesDir', (event, customDir) => {
+    const imagesDir = typeof customDir === 'string' ? customDir.trim() : '';
+    if (!imagesDir) return null;
+    writeAppSettings({ imagesDir });
+    fs.mkdirSync(imagesDir, { recursive: true });
+    return { imagesDir };
+  });
+
+  ipcMain.handle('storage:resetImagesDir', () => {
+    const imagesDir = getDefaultImagesDir();
+    writeAppSettings({ imagesDir: '' });
+    fs.mkdirSync(imagesDir, { recursive: true });
+    return { imagesDir };
+  });
+
+  ipcMain.handle('storage:openImagesDir', () => {
+    const imagesDir = getImagesDir();
+    fs.mkdirSync(imagesDir, { recursive: true });
+    return shell.openPath(imagesDir);
+  });
+
+  ipcMain.handle('storage:listConfigs', () => {
+    try {
+      return listConfigsInDir(getConfigsDir());
+    } catch (e) {
+      return [];
+    }
   });
 
   ipcMain.handle('storage:saveConfig', (event, cfg) => {
     try {
-      saveConfigToDir(getDataDir(), cfg);
-      return { ok: true };
+      const res = saveConfigToDir(getConfigsDir(), getImagesDir(), cfg);
+      return { ok: true, id: res.id, updatedAt: res.updatedAt };
     } catch (e) {
       return { ok: false, error: e.message };
     }
   });
 
-  ipcMain.handle('storage:loadConfig', () => {
+  ipcMain.handle('storage:loadConfig', (event, id) => {
     try {
-      return loadConfigFromDir(getDataDir());
+      return loadConfigFromDir(getConfigsDir(), getImagesDir(), id);
     } catch (e) {
       return null;
+    }
+  });
+
+  ipcMain.handle('storage:deleteConfig', (event, id) => {
+    try {
+      const safeId = String(id || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const configsDir = getConfigsDir();
+      const p = path.join(configsDir, safeId + '.json');
+      if (fs.existsSync(p)) fs.unlinkSync(p);
+      const list = listConfigsInDir(configsDir);
+      if (readAppSettings().lastConfigId === safeId) {
+        writeAppSettings({ lastConfigId: list[0] ? list[0].id : '' });
+      }
+      return { ok: true, list };
+    } catch (e) {
+      return { ok: false, error: e.message };
     }
   });
 }
@@ -606,7 +778,7 @@ function buildMenu(win) {
             dialog.showMessageBox(win, {
               type: 'info',
               title: 'About PNGAvatar',
-              message: 'PNGAvatar v1.0.1',
+              message: 'PNGAvatar v1.0.2',
               detail:
                 'PNGtuber avatar software for OBS and streaming.\n\n' +
                 '• Layered character parts & props with animations\n' +

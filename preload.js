@@ -26,11 +26,18 @@ contextBridge.exposeInMainWorld('pngavatar', {
 
   /** Dedicated folder storage for config & images */
   storage: {
-    getDir:     ()    => ipcRenderer.invoke('storage:getDir'),
-    chooseDir:  ()    => ipcRenderer.invoke('storage:chooseDir'),
-    resetDir:   ()    => ipcRenderer.invoke('storage:resetDir'),
-    openDir:    ()    => ipcRenderer.invoke('storage:openDir'),
-    saveConfig: (cfg) => ipcRenderer.invoke('storage:saveConfig', cfg),
-    loadConfig: ()    => ipcRenderer.invoke('storage:loadConfig'),
+    getDir:          ()    => ipcRenderer.invoke('storage:getDir'),
+    chooseDir:       ()    => ipcRenderer.invoke('storage:chooseDir'),
+    setDir:          (dir) => ipcRenderer.invoke('storage:setDir', dir),
+    resetDir:        ()    => ipcRenderer.invoke('storage:resetDir'),
+    openDir:         ()    => ipcRenderer.invoke('storage:openDir'),
+    chooseImagesDir: ()    => ipcRenderer.invoke('storage:chooseImagesDir'),
+    setImagesDir:    (dir) => ipcRenderer.invoke('storage:setImagesDir', dir),
+    resetImagesDir:  ()    => ipcRenderer.invoke('storage:resetImagesDir'),
+    openImagesDir:   ()    => ipcRenderer.invoke('storage:openImagesDir'),
+    listConfigs:     ()    => ipcRenderer.invoke('storage:listConfigs'),
+    saveConfig:      (cfg) => ipcRenderer.invoke('storage:saveConfig', cfg),
+    loadConfig:      (id)  => ipcRenderer.invoke('storage:loadConfig', id),
+    deleteConfig:    (id)  => ipcRenderer.invoke('storage:deleteConfig', id),
   },
 });
