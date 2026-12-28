@@ -93,6 +93,11 @@
 
     // v1 → v2 scalar defaults
     if (cfg.sensitivity == null) cfg.sensitivity = 15;
+    if (cfg.micDeviceId == null) cfg.micDeviceId = '';
+    if (cfg.micFilter == null) cfg.micFilter = true;
+    if (cfg.micGain == null) cfg.micGain = 1.0;
+    if (cfg.micSmoothing == null) cfg.micSmoothing = 65;
+    if (cfg.micHysteresis == null) cfg.micHysteresis = 20;
     if (cfg.blinkMin == null) cfg.blinkMin = 3;
     if (cfg.blinkMax == null) cfg.blinkMax = 7;
     if (cfg.blinkDuration == null) cfg.blinkDuration = 150;

@@ -90,6 +90,10 @@
       classicBreatheSpeed: 3.5,
       classicBreatheAmp: 4,
       sensitivity: Number(params.get('sensitivity') || 15),
+      micFilter: true,
+      micGain: 1.0,
+      micSmoothing: 65,
+      micHysteresis: 20,
       blinkMin: 3, blinkMax: 7, blinkDuration: 150, silenceDebounce: 300,
       filter: { enabled: true, strength: 70, darkAmt: 45, hueAmt: 60, smoothing: 350 }
     };
@@ -234,14 +238,30 @@
     // ── Mic (standalone fallback) ─────────────────────────────────────────
     function startMic() {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
-      navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+      const useFilter = cfg.micFilter !== false;
+      navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: useFilter, noiseSuppression: useFilter, autoGainControl: useFilter },
+        video: false
+      })
         .then(function (stream) {
           audioCtx = new (window.AudioContext || window.webkitAudioContext)();
           analyser = audioCtx.createAnalyser();
           analyser.fftSize = 1024;
-          analyser.smoothingTimeConstant = 0.6;
+          analyser.smoothingTimeConstant = Math.max(0, Math.min(0.95, (cfg.micSmoothing != null ? cfg.micSmoothing : 65) / 100));
           dataArray = new Uint8Array(analyser.frequencyBinCount);
-          audioCtx.createMediaStreamSource(stream).connect(analyser);
+          const source = audioCtx.createMediaStreamSource(stream);
+          const gainNode = audioCtx.createGain();
+          gainNode.gain.value = cfg.micGain != null ? cfg.micGain : 1.0;
+          if (useFilter) {
+            const hp = audioCtx.createBiquadFilter();
+            hp.type = 'highpass'; hp.frequency.value = 100; hp.Q.value = 0.7;
+            const lp = audioCtx.createBiquadFilter();
+            lp.type = 'lowpass'; lp.frequency.value = 4500; lp.Q.value = 0.7;
+            source.connect(hp); hp.connect(lp); lp.connect(gainNode);
+          } else {
+            source.connect(gainNode);
+          }
+          gainNode.connect(analyser);
           micActive = true;
           micLoop();
         })
@@ -258,9 +278,17 @@
         const v = dataArray[i] / 255;
         sum += v * v;
       }
-      rmsVolume = Math.sqrt(sum / dataArray.length);
-      const threshold = (cfg.sensitivity / 100) / 3;
-      const isTalking = rmsVolume > threshold;
+      const rawRms = Math.sqrt(sum / dataArray.length);
+      const smoothFactor = Math.max(0, Math.min(0.9, (cfg.micSmoothing != null ? cfg.micSmoothing : 65) / 100));
+      rmsVolume = rmsVolume * smoothFactor + rawRms * (1 - smoothFactor);
+
+      const openThreshold = (cfg.sensitivity / 100) / 3;
+      const hyst = Math.max(0, Math.min(0.5, (cfg.micHysteresis != null ? cfg.micHysteresis : 20) / 100));
+      const closeThreshold = openThreshold * (1 - hyst);
+      const isTalking = localBase === 'talking'
+        ? rmsVolume > closeThreshold
+        : rmsVolume > openThreshold;
+
       const amp = isTalking ? Math.min(1, rmsVolume * 3) : 0;
       document.documentElement.style.setProperty('--talk-amp', amp.toFixed(3));
       if (isTalking) {
@@ -286,6 +314,10 @@
       if (msg.classicBreatheSpeed != null) cfg.classicBreatheSpeed = msg.classicBreatheSpeed;
       if (msg.classicBreatheAmp != null) cfg.classicBreatheAmp = msg.classicBreatheAmp;
       if (msg.sensitivity != null) cfg.sensitivity = msg.sensitivity;
+      if (typeof msg.micFilter === 'boolean') cfg.micFilter = msg.micFilter;
+      if (msg.micGain != null) cfg.micGain = msg.micGain;
+      if (msg.micSmoothing != null) cfg.micSmoothing = msg.micSmoothing;
+      if (msg.micHysteresis != null) cfg.micHysteresis = msg.micHysteresis;
       if (msg.blinkMin != null) cfg.blinkMin = msg.blinkMin;
       if (msg.blinkMax != null) cfg.blinkMax = msg.blinkMax;
       if (msg.blinkDuration != null) cfg.blinkDuration = msg.blinkDuration;

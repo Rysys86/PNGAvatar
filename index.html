@@ -106,6 +106,12 @@
           <section class="settings-section">
             <h3>Microphone</h3>
             <div class="setting-row">
+              <label for="mic-device-select">Input Device</label>
+              <select id="mic-device-select" style="flex:1.4">
+                <option value="">System Default</option>
+              </select>
+            </div>
+            <div class="setting-row">
               <label for="sensitivity-slider">Sensitivity <span id="sensitivity-val">15</span></label>
               <input type="range" id="sensitivity-slider" min="0" max="100" value="15">
             </div>
@@ -113,8 +119,25 @@
               <canvas id="mic-level-bar" width="290" height="14"></canvas>
             </div>
             <div class="setting-row">
+              <label for="mic-filter-toggle">Noise filter (voice isolation)</label>
+              <input type="checkbox" id="mic-filter-toggle" checked>
+            </div>
+            <div class="setting-row">
+              <label for="mic-gain-slider">Input gain <span id="mic-gain-val">1.0</span>x</label>
+              <input type="range" id="mic-gain-slider" min="0.5" max="3" step="0.1" value="1">
+            </div>
+            <div class="setting-row">
+              <label for="mic-smoothing-slider">Input smoothing <span id="mic-smoothing-val">65</span>%</label>
+              <input type="range" id="mic-smoothing-slider" min="0" max="90" step="5" value="65">
+            </div>
+            <div class="setting-row">
+              <label for="mic-hysteresis-slider">Hysteresis <span id="mic-hysteresis-val">20</span>%</label>
+              <input type="range" id="mic-hysteresis-slider" min="0" max="50" step="5" value="20">
+            </div>
+            <div class="setting-row">
               <label>Mic Status</label>
               <span id="mic-status" class="mic-status-label">Off</span>
+              <button id="btn-mic-calibrate" class="small-btn" title="Stay silent for 1.5s to auto-set sensitivity">Auto-Calibrate</button>
               <button id="btn-start-mic" class="small-btn">Turn Mic On</button>
             </div>
           </section>

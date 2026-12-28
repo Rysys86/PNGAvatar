@@ -24,6 +24,15 @@
 
       this.sensitivitySlider    = document.getElementById('sensitivity-slider');
       this.sensitivityVal       = document.getElementById('sensitivity-val');
+      this.micDeviceSelect      = document.getElementById('mic-device-select');
+      this.micFilterToggle      = document.getElementById('mic-filter-toggle');
+      this.micGainSlider        = document.getElementById('mic-gain-slider');
+      this.micGainVal           = document.getElementById('mic-gain-val');
+      this.micSmoothingSlider   = document.getElementById('mic-smoothing-slider');
+      this.micSmoothingVal      = document.getElementById('mic-smoothing-val');
+      this.micHysteresisSlider  = document.getElementById('mic-hysteresis-slider');
+      this.micHysteresisVal     = document.getElementById('mic-hysteresis-val');
+      this.btnMicCalibrate      = document.getElementById('btn-mic-calibrate');
       this.blinkMinSlider       = document.getElementById('blink-min-slider');
       this.blinkMinVal          = document.getElementById('blink-min-val');
       this.blinkMaxSlider       = document.getElementById('blink-max-slider');
@@ -56,8 +65,10 @@
       // Web Audio
       this.audioCtx    = null;
       this.analyser   = null;
+      this.gainNode   = null;
       this.dataArray   = null;
       this.micStream   = null;
+      this._calibrating = false;
 
       // ── Subsystems ─────────────────────────────────────────────────────────
       this.partsRenderer = new window.PNGParts.Renderer(this.layers);
@@ -169,11 +180,68 @@
         this._contentChanged();
       });
 
-      // Mic toggle button
+      // Mic toggle & advanced mic settings
       this.btnStartMic.addEventListener('click', () => {
         if (this.micActive) this._stopMic();
         else this._startMic();
       });
+
+      this._refreshMicDevices();
+      if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+        navigator.mediaDevices.addEventListener('devicechange', () => this._refreshMicDevices());
+      }
+
+      if (this.micDeviceSelect) {
+        this.micDeviceSelect.addEventListener('change', async () => {
+          this.cfg.micDeviceId = this.micDeviceSelect.value;
+          this._contentChanged();
+          if (this.micActive) {
+            this._stopMic();
+            await this._startMic();
+          }
+        });
+      }
+
+      if (this.micFilterToggle) {
+        this.micFilterToggle.addEventListener('change', async () => {
+          this.cfg.micFilter = this.micFilterToggle.checked;
+          this._contentChanged();
+          if (this.micActive) {
+            this._stopMic();
+            await this._startMic();
+          }
+        });
+      }
+
+      if (this.micGainSlider) {
+        this.micGainSlider.addEventListener('input', () => {
+          this.cfg.micGain = Number(this.micGainSlider.value);
+          this.micGainVal.textContent = this.cfg.micGain.toFixed(1);
+          if (this.gainNode) this.gainNode.gain.value = this.cfg.micGain;
+          this._contentChanged();
+        });
+      }
+
+      if (this.micSmoothingSlider) {
+        this.micSmoothingSlider.addEventListener('input', () => {
+          this.cfg.micSmoothing = Number(this.micSmoothingSlider.value);
+          this.micSmoothingVal.textContent = this.cfg.micSmoothing;
+          if (this.analyser) this.analyser.smoothingTimeConstant = this.cfg.micSmoothing / 100;
+          this._contentChanged();
+        });
+      }
+
+      if (this.micHysteresisSlider) {
+        this.micHysteresisSlider.addEventListener('input', () => {
+          this.cfg.micHysteresis = Number(this.micHysteresisSlider.value);
+          this.micHysteresisVal.textContent = this.cfg.micHysteresis;
+          this._contentChanged();
+        });
+      }
+
+      if (this.btnMicCalibrate) {
+        this.btnMicCalibrate.addEventListener('click', () => this._autoCalibrateMic());
+      }
 
       // Render mode (classic vs parts)
       const modeSel = document.getElementById('render-mode');
@@ -578,23 +646,72 @@
     }
 
     // ── Mic / audio ───────────────────────────────────────────────────────────
+    async _refreshMicDevices() {
+      if (!this.micDeviceSelect || !navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+      try {
+        const devs = await navigator.mediaDevices.enumerateDevices();
+        const inputs = devs.filter(d => d.kind === 'audioinput');
+        const cur = this.cfg.micDeviceId || '';
+        this.micDeviceSelect.innerHTML = '<option value="">System Default</option>';
+        inputs.forEach((d, idx) => {
+          const opt = document.createElement('option');
+          opt.value = d.deviceId;
+          opt.textContent = d.label || `Microphone ${idx + 1}`;
+          if (d.deviceId === cur) opt.selected = true;
+          this.micDeviceSelect.appendChild(opt);
+        });
+      } catch (e) {}
+    }
+
     async _startMic() {
       if (this.micActive) return;
       try {
         this.micStatusLabel.textContent = 'Requesting…';
         this.micStatusLabel.className = 'mic-status-label';
 
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        const useFilter = this.cfg.micFilter !== false;
+        const audioConstraints = {
+          echoCancellation: useFilter,
+          noiseSuppression: useFilter,
+          autoGainControl: useFilter
+        };
+        if (this.cfg.micDeviceId) {
+          audioConstraints.deviceId = { exact: this.cfg.micDeviceId };
+        }
+
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints, video: false });
         this.micStream = stream;
+        this._refreshMicDevices();
 
         this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
         this.analyser = this.audioCtx.createAnalyser();
         this.analyser.fftSize = 1024;
-        this.analyser.smoothingTimeConstant = 0.6;
+        this.analyser.smoothingTimeConstant = Math.max(0, Math.min(0.95, (this.cfg.micSmoothing != null ? this.cfg.micSmoothing : 65) / 100));
         this.dataArray = new Uint8Array(this.analyser.frequencyBinCount);
 
         const source = this.audioCtx.createMediaStreamSource(stream);
-        source.connect(this.analyser);
+        this.gainNode = this.audioCtx.createGain();
+        this.gainNode.gain.value = this.cfg.micGain != null ? this.cfg.micGain : 1.0;
+
+        if (useFilter) {
+          // Voice isolation bandpass: cut fan/rumble (<100Hz) and hiss (>4.5kHz)
+          const hp = this.audioCtx.createBiquadFilter();
+          hp.type = 'highpass';
+          hp.frequency.value = 100;
+          hp.Q.value = 0.7;
+
+          const lp = this.audioCtx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.value = 4500;
+          lp.Q.value = 0.7;
+
+          source.connect(hp);
+          hp.connect(lp);
+          lp.connect(this.gainNode);
+        } else {
+          source.connect(this.gainNode);
+        }
+        this.gainNode.connect(this.analyser);
 
         this.micActive = true;
         this.micStatusLabel.textContent = 'Active';
@@ -620,6 +737,7 @@
         this.audioCtx = null;
       }
       this.analyser = null;
+      this.gainNode = null;
       this.dataArray = null;
       this.rmsVolume = 0;
       document.documentElement.style.setProperty('--talk-amp', '0');
@@ -628,6 +746,52 @@
       this.micStatusLabel.textContent = 'Off';
       this.micStatusLabel.className = 'mic-status-label';
       this.btnStartMic.textContent = 'Turn Mic On';
+    }
+
+    async _autoCalibrateMic() {
+      if (this._calibrating) return;
+      this._calibrating = true;
+      const wasOff = !this.micActive;
+      if (wasOff) await this._startMic();
+      if (!this.micActive) { this._calibrating = false; return; }
+
+      const prevText = this.btnMicCalibrate.textContent;
+      this.btnMicCalibrate.textContent = 'Listening…';
+      this.btnMicCalibrate.disabled = true;
+
+      const samples = [];
+      const started = performance.now();
+      const collect = () => {
+        if (!this.micActive) {
+          this.btnMicCalibrate.textContent = prevText;
+          this.btnMicCalibrate.disabled = false;
+          this._calibrating = false;
+          return;
+        }
+        samples.push(this.rmsVolume);
+        if (performance.now() - started < 1500) {
+          requestAnimationFrame(collect);
+        } else {
+          const peak = Math.max(...samples, 0);
+          const avg = samples.reduce((a, b) => a + b, 0) / Math.max(1, samples.length);
+          const noiseFloor = Math.max(peak, avg * 1.4);
+          // Convert noiseFloor into 0..100 sensitivity scale (+4 headroom)
+          const nextSens = Math.min(95, Math.max(3, Math.ceil(noiseFloor * 3 * 100) + 4));
+          this.cfg.sensitivity = nextSens;
+          this.sensitivitySlider.value = nextSens;
+          this.sensitivityVal.textContent = nextSens;
+          this._contentChanged();
+
+          if (wasOff) this._stopMic();
+          this.btnMicCalibrate.textContent = `Set: ${nextSens}`;
+          setTimeout(() => {
+            this.btnMicCalibrate.textContent = prevText;
+            this.btnMicCalibrate.disabled = false;
+            this._calibrating = false;
+          }, 1200);
+        }
+      };
+      requestAnimationFrame(collect);
     }
 
     _micLoop() {
@@ -639,10 +803,16 @@
         const v = this.dataArray[i] / 255;
         sum += v * v;
       }
-      this.rmsVolume = Math.sqrt(sum / this.dataArray.length);
+      const rawRms = Math.sqrt(sum / this.dataArray.length);
+      const smoothFactor = Math.max(0, Math.min(0.9, (this.cfg.micSmoothing != null ? this.cfg.micSmoothing : 65) / 100));
+      this.rmsVolume = this.rmsVolume * smoothFactor + rawRms * (1 - smoothFactor);
 
-      const threshold = (this.cfg.sensitivity / 100) / 3;
-      const isTalking = this.rmsVolume > threshold;
+      const openThreshold = (this.cfg.sensitivity / 100) / 3;
+      const hyst = Math.max(0, Math.min(0.5, (this.cfg.micHysteresis != null ? this.cfg.micHysteresis : 20) / 100));
+      const closeThreshold = openThreshold * (1 - hyst);
+      const isTalking = this.base === STATE.TALKING
+        ? this.rmsVolume > closeThreshold
+        : this.rmsVolume > openThreshold;
 
       // No animate below sensitivity threshold
       const amp = isTalking ? Math.min(1, this.rmsVolume * 3) : 0;
@@ -804,6 +974,10 @@
         classicBreatheSpeed: this.cfg.classicBreatheSpeed,
         classicBreatheAmp: this.cfg.classicBreatheAmp,
         sensitivity: this.cfg.sensitivity,
+        micFilter: this.cfg.micFilter,
+        micGain: this.cfg.micGain,
+        micSmoothing: this.cfg.micSmoothing,
+        micHysteresis: this.cfg.micHysteresis,
         blinkMin: this.cfg.blinkMin,
         blinkMax: this.cfg.blinkMax,
         blinkDuration: this.cfg.blinkDuration,
@@ -860,6 +1034,22 @@
       // Sliders
       this.sensitivitySlider.value = this.cfg.sensitivity;
       this.sensitivityVal.textContent = this.cfg.sensitivity;
+      if (this.micDeviceSelect) this.micDeviceSelect.value = this.cfg.micDeviceId || '';
+      if (this.micFilterToggle) this.micFilterToggle.checked = this.cfg.micFilter !== false;
+      if (this.micGainSlider) {
+        this.micGainSlider.value = this.cfg.micGain != null ? this.cfg.micGain : 1;
+        this.micGainVal.textContent = Number(this.micGainSlider.value).toFixed(1);
+        if (this.gainNode) this.gainNode.gain.value = Number(this.micGainSlider.value);
+      }
+      if (this.micSmoothingSlider) {
+        this.micSmoothingSlider.value = this.cfg.micSmoothing != null ? this.cfg.micSmoothing : 65;
+        this.micSmoothingVal.textContent = this.micSmoothingSlider.value;
+        if (this.analyser) this.analyser.smoothingTimeConstant = Number(this.micSmoothingSlider.value) / 100;
+      }
+      if (this.micHysteresisSlider) {
+        this.micHysteresisSlider.value = this.cfg.micHysteresis != null ? this.cfg.micHysteresis : 20;
+        this.micHysteresisVal.textContent = this.micHysteresisSlider.value;
+      }
       this.blinkMinSlider.value = this.cfg.blinkMin;
       this.blinkMinVal.textContent = this.cfg.blinkMin;
       this.blinkMaxSlider.value = this.cfg.blinkMax;
