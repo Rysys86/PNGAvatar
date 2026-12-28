@@ -102,6 +102,10 @@
     if (cfg.blinkMax == null) cfg.blinkMax = 7;
     if (cfg.blinkDuration == null) cfg.blinkDuration = 150;
     if (cfg.bounce == null) cfg.bounce = true;
+    if (!['hop', 'squash', 'jump', 'bob', 'wiggle'].includes(cfg.bounceStyle)) cfg.bounceStyle = 'hop';
+    if (cfg.bounceHeight == null) cfg.bounceHeight = 6;
+    if (cfg.bounceSpeed == null) cfg.bounceSpeed = 0.35;
+    if (cfg.bounceReact == null) cfg.bounceReact = false;
     if (cfg.classicBreathe == null) cfg.classicBreathe = false;
     if (cfg.classicBreatheSpeed == null) cfg.classicBreatheSpeed = 3.5;
     if (cfg.classicBreatheAmp == null) cfg.classicBreatheAmp = 4;

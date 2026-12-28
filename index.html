@@ -165,6 +165,28 @@
               <input type="checkbox" id="bounce-toggle" checked>
             </div>
             <div class="setting-row">
+              <label for="bounce-style">Bounce style</label>
+              <select id="bounce-style">
+                <option value="hop">Hop (classic)</option>
+                <option value="squash">Squash &amp; stretch</option>
+                <option value="jump">Single jump</option>
+                <option value="bob">Smooth bob</option>
+                <option value="wiggle">Tilt wiggle</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <label for="bounce-height">Bounce height <span id="bounce-height-val">6</span>px</label>
+              <input type="range" id="bounce-height" min="2" max="30" step="1" value="6">
+            </div>
+            <div class="setting-row">
+              <label for="bounce-speed">Bounce speed <span id="bounce-speed-val">0.35</span>s</label>
+              <input type="range" id="bounce-speed" min="0.15" max="1" step="0.05" value="0.35">
+            </div>
+            <div class="setting-row">
+              <label for="bounce-react">React to mic volume</label>
+              <input type="checkbox" id="bounce-react">
+            </div>
+            <div class="setting-row">
               <label for="classic-breathe-toggle">Breathing (Classic 3-image)</label>
               <input type="checkbox" id="classic-breathe-toggle">
             </div>

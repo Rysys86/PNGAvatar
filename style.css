@@ -148,16 +148,7 @@ html, body {
   opacity: 1;
 }
 
-/* Bounce animation */
-@keyframes bounce {
-  0%, 100% { transform: translateY(0); }
-  25%       { transform: translateY(-6px); }
-  75%       { transform: translateY(-3px); }
-}
-
-#avatar-layers.bouncing {
-  animation: bounce 0.35s ease infinite;
-}
+/* Bounce animation (styles defined in avatar.css) */
 
 /* ── VU Meter ── */
 #vu-meter {

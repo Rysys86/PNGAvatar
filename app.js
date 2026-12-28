@@ -40,6 +40,12 @@
       this.blinkDurationSlider  = document.getElementById('blink-duration-slider');
       this.blinkDurationVal     = document.getElementById('blink-duration-val');
       this.bounceToggle         = document.getElementById('bounce-toggle');
+      this.bounceStyleSelect    = document.getElementById('bounce-style');
+      this.bounceHeightSlider   = document.getElementById('bounce-height');
+      this.bounceHeightVal      = document.getElementById('bounce-height-val');
+      this.bounceSpeedSlider    = document.getElementById('bounce-speed');
+      this.bounceSpeedVal       = document.getElementById('bounce-speed-val');
+      this.bounceReactToggle    = document.getElementById('bounce-react');
       this.classicBreatheToggle = document.getElementById('classic-breathe-toggle');
       this.classicBreatheSpeed  = document.getElementById('classic-breathe-speed');
       this.classicBreatheSpeedVal = document.getElementById('classic-breathe-speed-val');
@@ -154,6 +160,32 @@
         this.cfg.bounce = this.bounceToggle.checked;
         this._contentChanged();
       });
+      if (this.bounceStyleSelect) {
+        this.bounceStyleSelect.addEventListener('change', () => {
+          this.cfg.bounceStyle = this.bounceStyleSelect.value;
+          this._contentChanged();
+        });
+      }
+      if (this.bounceHeightSlider) {
+        this.bounceHeightSlider.addEventListener('input', () => {
+          this.cfg.bounceHeight = Number(this.bounceHeightSlider.value);
+          this.bounceHeightVal.textContent = this.cfg.bounceHeight;
+          this._contentChanged();
+        });
+      }
+      if (this.bounceSpeedSlider) {
+        this.bounceSpeedSlider.addEventListener('input', () => {
+          this.cfg.bounceSpeed = Number(this.bounceSpeedSlider.value);
+          this.bounceSpeedVal.textContent = this.cfg.bounceSpeed.toFixed(2);
+          this._contentChanged();
+        });
+      }
+      if (this.bounceReactToggle) {
+        this.bounceReactToggle.addEventListener('change', () => {
+          this.cfg.bounceReact = this.bounceReactToggle.checked;
+          this._contentChanged();
+        });
+      }
       if (this.classicBreatheToggle) {
         this.classicBreatheToggle.addEventListener('change', () => {
           this.cfg.classicBreathe = this.classicBreatheToggle.checked;
@@ -633,6 +665,12 @@
       // Bounce
       const bounce = this.cfg.bounce && effective === STATE.TALKING && !blinking;
       this.partsRenderer.setBounce(bounce);
+      if (this.layers) {
+        this.layers.dataset.bounceStyle = this.cfg.bounceStyle || 'hop';
+        this.layers.style.setProperty('--bounce-height', (this.cfg.bounceHeight != null ? this.cfg.bounceHeight : 6) + 'px');
+        this.layers.style.setProperty('--bounce-speed', (this.cfg.bounceSpeed != null ? this.cfg.bounceSpeed : 0.35) + 's');
+        this.layers.classList.toggle('bounce-react', !!this.cfg.bounceReact);
+      }
 
       // Classic breathing
       if (this.classicWrap) {
@@ -970,6 +1008,10 @@
         parts: this.cfg.parts,
         states: this.cfg.states,
         bounce: this.cfg.bounce,
+        bounceStyle: this.cfg.bounceStyle,
+        bounceHeight: this.cfg.bounceHeight,
+        bounceSpeed: this.cfg.bounceSpeed,
+        bounceReact: this.cfg.bounceReact,
         classicBreathe: this.cfg.classicBreathe,
         classicBreatheSpeed: this.cfg.classicBreatheSpeed,
         classicBreatheAmp: this.cfg.classicBreatheAmp,
@@ -1057,6 +1099,16 @@
       this.blinkDurationSlider.value = this.cfg.blinkDuration;
       this.blinkDurationVal.textContent = this.cfg.blinkDuration;
       this.bounceToggle.checked = this.cfg.bounce;
+      if (this.bounceStyleSelect) this.bounceStyleSelect.value = this.cfg.bounceStyle || 'hop';
+      if (this.bounceHeightSlider) {
+        this.bounceHeightSlider.value = this.cfg.bounceHeight;
+        this.bounceHeightVal.textContent = this.cfg.bounceHeight;
+      }
+      if (this.bounceSpeedSlider) {
+        this.bounceSpeedSlider.value = this.cfg.bounceSpeed;
+        this.bounceSpeedVal.textContent = Number(this.cfg.bounceSpeed).toFixed(2);
+      }
+      if (this.bounceReactToggle) this.bounceReactToggle.checked = !!this.cfg.bounceReact;
       if (this.classicBreatheToggle) this.classicBreatheToggle.checked = !!this.cfg.classicBreathe;
       if (this.classicBreatheSpeed) {
         this.classicBreatheSpeed.value = this.cfg.classicBreatheSpeed;

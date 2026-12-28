@@ -86,6 +86,10 @@
       images: { idle: '', talking: '', blink: '' },
       parts: [], states: [], bindings: [],
       bounce: params.get('bounce') === '1',
+      bounceStyle: 'hop',
+      bounceHeight: 6,
+      bounceSpeed: 0.35,
+      bounceReact: false,
       classicBreathe: false,
       classicBreatheSpeed: 3.5,
       classicBreatheAmp: 4,
@@ -154,6 +158,10 @@
 
       const bouncing = cfg.bounce && state === 'talking' && !blinking;
       renderer.setBounce(bouncing);
+      layers.dataset.bounceStyle = cfg.bounceStyle || 'hop';
+      layers.style.setProperty('--bounce-height', (cfg.bounceHeight != null ? cfg.bounceHeight : 6) + 'px');
+      layers.style.setProperty('--bounce-speed', (cfg.bounceSpeed != null ? cfg.bounceSpeed : 0.35) + 's');
+      layers.classList.toggle('bounce-react', !!cfg.bounceReact);
 
       if (classicWrap) {
         const breathing = cfg.renderMode !== 'parts' && !!cfg.classicBreathe;
@@ -310,6 +318,10 @@
       if (msg.images) cfg.images = Object.assign({ idle: '', talking: '', blink: '' }, msg.images);
       if (msg.filter) cfg.filter = Object.assign(cfg.filter, msg.filter);
       if (typeof msg.bounce === 'boolean') cfg.bounce = msg.bounce;
+      if (msg.bounceStyle) cfg.bounceStyle = msg.bounceStyle;
+      if (msg.bounceHeight != null) cfg.bounceHeight = msg.bounceHeight;
+      if (msg.bounceSpeed != null) cfg.bounceSpeed = msg.bounceSpeed;
+      if (typeof msg.bounceReact === 'boolean') cfg.bounceReact = msg.bounceReact;
       if (typeof msg.classicBreathe === 'boolean') cfg.classicBreathe = msg.classicBreathe;
       if (msg.classicBreatheSpeed != null) cfg.classicBreatheSpeed = msg.classicBreatheSpeed;
       if (msg.classicBreatheAmp != null) cfg.classicBreatheAmp = msg.classicBreatheAmp;
